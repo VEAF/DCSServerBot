@@ -97,6 +97,9 @@ class VeafPilots(Plugin[VeafPilotsListener]):
 
         async def _delayed():
             await asyncio.sleep(DEBOUNCE)
+            # from here on, a new trigger schedules a new pass: one arriving while this pass reads
+            # the database must not be swallowed, or a removed role would last until the hourly pass
+            self._pending = None
             await self.regenerate(reason)
 
         self._pending = asyncio.create_task(_delayed())

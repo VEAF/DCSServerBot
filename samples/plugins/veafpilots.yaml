@@ -1,0 +1,20 @@
+# config/plugins/veafpilots.yaml
+# Generates the VEAF pilots file (veaf-pilots.txt) read by VEAF-Server-hook.lua.
+# The UCIDs below are made up.
+DEFAULT:
+  file: '%USERPROFILE%\Saved Games\veaf-pilots.txt'   # the file the hook reads
+  dry_run: true                                       # write veaf-pilots.generated.txt instead, and log the differences
+  roles:                                              # Discord role -> level; several roles: the highest wins
+    DCS Super Admin: 99
+    DCS Admin: 50
+    Membre VEAF: 10
+  exceptions:                                         # UCID -> entry; always wins over the roles
+    "0123456789ABCDEF012345-AdminVEAF":               # fake administrator used by the server itself
+      name: Server administrator
+      level: 100
+    "00000000000000000000000000000001":               # a pilot with no verified link
+      name: Somebody
+      level: 10
+    "00000000000000000000000000000002":               # a level the roles do not give
+      name: Somebody else
+      level: 30

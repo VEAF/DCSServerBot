@@ -60,7 +60,7 @@ def level_for_roles(roles: Iterable[tuple[int, str]], role_levels: Mapping[str, 
     best: tuple[int, str] | None = None
     for role_id, role_name in roles:
         for key, level in role_levels.items():
-            if key == role_name or key == str(role_id):
+            if str(key) == role_name or str(key) == str(role_id):
                 if best is None or level > best[0]:
                     best = (int(level), role_name)
     return best
