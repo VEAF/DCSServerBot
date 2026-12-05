@@ -45,22 +45,32 @@ The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`
 `theatre` comes from the state (read through the cache) and is `null` when the state cannot be read.
 
 ### `/campaign/sitac`
-Parameters: `key=<instance>@<folder>`, or `server_name=<server or instance name>&campaign=<folder>`; and `view=public|full` (default `public`, anything else is a 422).
+Parameters: `key=<instance>@<folder>`, or `server_name=<server or instance name>&campaign=<folder>`; and `view=public|advanced|full` (default `public`, anything else is a 422).
 
 Answer: `{key, server_name, campaign, theatre, kind, view, updated_at, age_seconds, stale, server_status, sitac}`.
-`sitac` is the block as the campaign wrote it, with the same keys. A Lua table whose keys are exactly 1..n is a list, any other table is an object; an empty table is `[]`, except under `playerStats`, `sides`, `bullseye` and `capture` (`{}`). Malformed entries (a zone without `name`/`lat`/`lon`, a front segment that is not two points, a territory cell under 3 points) are dropped, not fatal.
+`sitac` is the block of the requested view (see below); in the `full` view it is the block as the campaign wrote it, with the same keys. A Lua table whose keys are exactly 1..n is a list, any other table is an object; an empty table is `[]`, except under `playerStats`, `sides`, `bullseye` and `capture` (`{}`). Malformed entries (a zone without `name`/`lat`/`lon`, a front segment that is not two points, a territory cell under 3 points) are dropped, not fatal.
 
-### The two views
+### The three views
 The bot cannot know who the website's visitor is: it only authenticates the website.
-The website chooses the view from its visitor and never asks `full` for an anonymous one.
-With a `none` level on the route, `view=full` is refused (403) anyway. The split lives here (`reader.public_view`), a **whitelist**: a field added to the block later stays private until it is listed.
+**The website is trusted**: it asks for the view it grants its user (visitor: `public`, advanced pilot: `advanced`, game master: `full`), with the restapi key. The plugin has no per-key view level, so the key may ask for any view. The only check: a route configured with the level `none` in `restapi.yaml` answers `public` only (403 for `advanced` and `full`).
+The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`). There is no write route and no action: only read levels exist.
 
-| | `public` | `full` |
-|---|---|---|
-| top level | `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye` | the whole block |
-| zone | `name`, `kind`, `lat`, `lon`, `owner`, `waypoint`, `awake`, `capture.side` | adds `garrison`, `structures`, `capture.seconds`, ... |
-| territory cell | `zone`, `owner`, `polygon` | whole |
-| not in `public` | `convoys`, `sides` (credits, resources), `players`, `playerStats`, `ejectedPilots`, `missions`, `support` | present |
+| | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
+|---|---|---|---|
+| top level | `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `supply` | the whole block |
+| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side` | same as `public` | adds `garrison`, `structures`, `capture.seconds`, ... |
+| territory cell | `zone`, `owner`, `polygon` | same | whole |
+| convoy | `side`, `from`, `to`, `units` | same | whole |
+| player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
+| support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
+| `sides` | **blue only**: `resources`, `stock`, `credits` | same | both sides, whole |
+| `units` | absent | blue units, and red units with `detected: true`; the `detected` tag is dropped (a red unit with no tag counts as undetected) | every unit, tagged |
+| `supply` | absent | the **blue** part only (`supply.blue`), if present | both sides |
+| not in `public` nor `advanced` | `playerStats`, `ejectedPilots`, `missions` and every other key | same | present |
+
+Public and advanced are **whitelists**: a field added to the block later stays private until it is listed.
+`units` (`{side, kind, type, group, lat, lon, mgrs, zone, detected, route}`, `route` only on convoys) and `supply` (per side `{stock, per_hour, factories, routes, deliveries}`) are written by the campaign tooling; they may be absent from older state files, and an absent key never breaks a view.
+`sides` is read as `resources` (the current writer) or `stock`, plus `credits`; the red side never leaves in `public` or `advanced`.
 
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.
