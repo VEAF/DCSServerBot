@@ -25,7 +25,7 @@ DEFAULT:
     campaign/sitac:
       security: {remote: api_key}
 ```
-Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes.
+Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes. `enabled: false` under an endpoint removes the route, as for the other restapi routes.
 
 The plugin has its own optional `config/plugins/campaign.yaml` (see [samples/plugins/campaign.yaml](../../samples/plugins/campaign.yaml)):
 
@@ -42,7 +42,7 @@ The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`
 `[{key, server_name, instance, campaign, theatre, kind, updated_at, server_status}]`.
 `key` is `<instance>@<folder>`. `kind` is `veaf`. `updated_at` is the file time in ISO 8601 UTC.
 `server_status` is the bot's status of the instance's server (`Running`, `Paused`, `Shutdown`, ... or `Unknown`).
-`theatre` is `null` in the list (it is read from the state, see `/campaign/sitac`).
+`theatre` comes from the state (read through the cache) and is `null` when the state cannot be read.
 
 ### `/campaign/sitac`
 Parameters: `key=<instance>@<folder>`, or `server_name=<server or instance name>&campaign=<folder>`; and `view=public|full` (default `public`, anything else is a 422).
