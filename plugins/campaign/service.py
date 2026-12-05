@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
+from starlette.requests import Request
 
 from . import reader
 
@@ -129,9 +130,13 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
     async def list_route():
         return await service.list_campaigns()
 
-    async def sitac_route(key: str | None = Query(default=None), server_name: str | None = Query(default=None),
+    async def sitac_route(request: Request, key: str | None = Query(default=None), server_name: str | None = Query(default=None),
                           campaign: str | None = Query(default=None),
                           view: str = Query(default="public", pattern="^(public|full)$")):
+        # belt and braces: a restapi.yaml that lets this route through with no credential (level "none")
+        # must not hand out the full view
+        if view == "full" and getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": "the full view needs a credential"}, status_code=403)
         try:
             return await service.sitac(key, server_name, campaign, view)
         except reader.CampaignError as error:

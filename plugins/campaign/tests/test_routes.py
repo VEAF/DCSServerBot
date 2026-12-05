@@ -225,3 +225,16 @@ def test_with_the_real_api_verifier(world):
     off = FastAPI()
     off.include_router(make_router(CampaignService(world.instances, lambda: {}), verifier, "/serverapi"))
     assert TestClient(off).get(path, headers=HEAD).status_code == 404  # enabled: false, not even mounted
+
+
+def test_full_view_is_refused_without_a_credential(world):
+    api_auth = pytest.importorskip("services.webservice.api_auth")
+    config = {"auth": {"api_key": KEY}, "endpoints": {"campaign/sitac": {"security": {"remote": "none"}}}}
+    verifier = api_auth.ApiVerifier(api_auth.ApiAuthPolicy.from_plugin_config(config))
+    app = FastAPI()
+    app.include_router(make_router(CampaignService(world.instances, lambda: {}), verifier, "/serverapi"))
+    http = TestClient(app)
+    path = f"/serverapi/campaign/sitac?key=inst1@{GOOD}"
+    assert http.get(path).status_code == 200  # public stays open when the level says so
+    r = http.get(path + "&view=full")
+    assert r.status_code == 403 and r.json()["reason"] == "forbidden"

@@ -53,7 +53,7 @@ Answer: `{key, server_name, campaign, theatre, kind, view, updated_at, age_secon
 ### The two views
 The bot cannot know who the website's visitor is: it only authenticates the website.
 The website chooses the view from its visitor and never asks `full` for an anonymous one.
-The split lives here (`reader.public_view`), a **whitelist**: a field added to the block later stays private until it is listed.
+With a `none` level on the route, `view=full` is refused (403) anyway. The split lives here (`reader.public_view`), a **whitelist**: a field added to the block later stays private until it is listed.
 
 | | `public` | `full` |
 |---|---|---|
