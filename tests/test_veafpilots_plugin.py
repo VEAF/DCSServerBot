@@ -219,7 +219,7 @@ def test_the_sample_config_passes_the_schema():
 def test_an_exception_without_level_is_refused(tmp_path):
     bad = tmp_path / 'veafpilots.yaml'
     bad.write_text('DEFAULT:\n  exceptions:\n    "x":\n      name: No level\n', encoding='utf-8')
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="required key 'level'"):
         _validate(bad)
 
 
