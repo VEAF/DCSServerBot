@@ -27,3 +27,4 @@ opt_plugins: # Optional: list of optional plugins to be loaded and used by the b
   - modmanager
   - commands
   - restapi
+  - campaign                            # needs restapi, listed before it

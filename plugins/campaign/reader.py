@@ -1,0 +1,360 @@
+"""Persistent campaign state files: discovery, reading, cache and the public view.
+
+A persistent campaign saves itself to ``<missions_dir>/Saves/<folder>/persistent.state``, a Lua data
+literal (``return { ... }``).  Its ``sitac`` block is written for a map: zones in lat/lon, connections,
+front line, territory, convoys, credits, players, support aircraft.
+
+This module is pure: plain paths in, plain dicts out, no Discord and no bot object, so that it can be
+tested alone and reused.  Nothing in it names a particular community.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from lupa import LuaRuntime
+
+CAMPAIGN_SEPARATOR = "@"
+STATE_FILE_NAME = "persistent.state"
+SITAC_MARKER = '["sitac"]='
+
+#: Lua tables that are objects even when empty (everything else empty is a list).
+ALWAYS_OBJECT_KEYS = frozenset({"playerStats", "sides", "bullseye", "capture"})
+
+# The state is a data literal: it runs with no environment at all and can call nothing.
+_EVAL_DATA = """
+function(code)
+  local chunk, err = load(code, "persistent.state", "t", {})
+  if not chunk then error(err) end
+  return chunk()
+end
+"""
+
+
+class CampaignError(Exception):
+    """A state that cannot be served; ``status`` and ``reason`` are the HTTP answer."""
+
+    def __init__(self, status: int, reason: str, message: str = ""):
+        super().__init__(message or reason)
+        self.status = status
+        self.reason = reason
+
+
+# --------------------------------------------------------------------------------------- names
+
+
+def is_plain_name(name: str) -> bool:
+    """A single directory name: no separator, no drive, no ``.`` or ``..``."""
+    return (
+        bool(name)
+        and name not in (".", "..")
+        and not any(char in name for char in "/\\:\0")
+        and Path(name).parts == (name,)
+    )
+
+
+def campaign_key(instance: str, folder: str) -> str:
+    return f"{instance}{CAMPAIGN_SEPARATOR}{folder}"
+
+
+def split_campaign_key(key: str) -> tuple[str, str] | None:
+    """The (instance, folder) of a campaign key, or None when the key is not one."""
+    parts = key.split(CAMPAIGN_SEPARATOR)
+    if len(parts) != 2 or not all(is_plain_name(part) for part in parts):
+        return None
+    return parts[0], parts[1]
+
+
+def temporary_path(state_path: Path) -> Path:
+    """The complete copy the campaign writes before the state file itself (``persistent.state.tmp``)."""
+    return state_path.with_name(state_path.name + ".tmp")
+
+
+# ----------------------------------------------------------------------------------- discovery
+
+# (mtime_ns, size, has a sitac block) by state file: listing does not reread unchanged files
+_marker_cache: dict[Path, tuple[int, int, bool]] = {}
+
+
+def has_sitac_block(path: Path) -> bool:
+    """Whether a state file carries the ``sitac`` block (older campaign builds do not)."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    cached = _marker_cache.get(path)
+    if cached is not None and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+        return cached[2]
+    try:
+        found = SITAC_MARKER in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    _marker_cache[path] = (stat.st_mtime_ns, stat.st_size, found)
+    return found
+
+
+@dataclass(frozen=True)
+class InstanceSource:
+    """What discovery needs to know about a DCS instance."""
+    name: str
+    saves_dir: Path
+
+
+@dataclass(frozen=True)
+class Campaign:
+    key: str
+    instance: str
+    folder: str
+    state_path: Path
+
+
+def find_campaigns(instances: Iterable[InstanceSource], *, only_instances: Iterable[str] | None = None,
+                   folders_exclude: str | None = None) -> list[Campaign]:
+    """The campaigns whose state file (or its temporary) carries a ``sitac`` block, sorted by key."""
+    allowed = set(only_instances) if only_instances else None
+    exclude = re.compile(folders_exclude) if folders_exclude else None
+    found: list[Campaign] = []
+    for instance in instances:
+        if (allowed is not None and instance.name not in allowed) or not is_plain_name(instance.name) \
+                or CAMPAIGN_SEPARATOR in instance.name:
+            continue
+        try:
+            folders = sorted(f for f in instance.saves_dir.iterdir() if f.is_dir())
+        except OSError:
+            continue
+        for folder in folders:
+            if CAMPAIGN_SEPARATOR in folder.name or not is_plain_name(folder.name):
+                continue
+            if exclude is not None and exclude.search(folder.name):
+                continue
+            state = folder / STATE_FILE_NAME
+            # the temporary too: the file itself is missing or half-written for a moment at every save
+            if has_sitac_block(state) or has_sitac_block(temporary_path(state)):
+                found.append(Campaign(campaign_key(instance.name, folder.name), instance.name, folder.name, state))
+    return sorted(found, key=lambda c: c.key)
+
+
+# -------------------------------------------------------------------------- Lua -> JSON values
+
+
+def lua_to_json(value: Any, key: str | None = None) -> Any:
+    """A lupa value as JSON data.
+
+    A table whose keys are exactly 1..n is a list, any other table an object.  An empty table is
+    ``[]``, except under the keys that are always objects.
+    """
+    if not hasattr(value, "items"):
+        return value
+    items = list(value.items())
+    if not items:
+        return {} if key in ALWAYS_OBJECT_KEYS else []
+    keys = [k for k, _ in items]
+    if all(isinstance(k, int) and not isinstance(k, bool) for k in keys) and sorted(keys) == list(
+            range(1, len(keys) + 1)):
+        return [lua_to_json(v) for _, v in sorted(items, key=lambda kv: kv[0])]
+    return {str(k): lua_to_json(v, str(k)) for k, v in items}
+
+
+def parse_state(code: str) -> dict[str, Any]:
+    """Run a state file and return its ``sitac`` block as JSON data, cleaned.
+
+    Raises:
+        CampaignError: 503 ``state_unreadable`` (not a readable state), 404 ``no_sitac_block``.
+    """
+    try:
+        lua = LuaRuntime(unpack_returned_tuples=True, register_eval=False)
+        state = lua.eval(_EVAL_DATA)(code)
+        sitac = state["sitac"] if state is not None and hasattr(state, "items") else None
+        block = lua_to_json(sitac, "sitac") if sitac is not None else None
+    except Exception as error:  # lupa raises LuaError, or a TypeError on a value that is not a table
+        raise CampaignError(503, "state_unreadable", f"unreadable campaign state: {error}") from error
+    if not isinstance(block, dict):
+        raise CampaignError(404, "no_sitac_block", "the campaign state carries no sitac block")
+    return clean_block(block)
+
+
+# --------------------------------------------------------------------------------- cleaning
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_point(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(_is_number(v) for v in value)
+
+
+def clean_block(block: dict[str, Any]) -> dict[str, Any]:
+    """Drop malformed entries (rather than failing the whole read); every other key is kept as is."""
+    block = dict(block)
+    if "zones" in block:
+        zones = block["zones"] if isinstance(block["zones"], list) else []
+        block["zones"] = [z for z in zones if isinstance(z, dict) and isinstance(z.get("name"), str)
+                          and _is_number(z.get("lat")) and _is_number(z.get("lon"))]
+    if "connections" in block:
+        conns = block["connections"] if isinstance(block["connections"], list) else []
+        block["connections"] = [c for c in conns if isinstance(c, list) and len(c) == 2
+                                and all(isinstance(n, str) for n in c)]
+    if "front" in block:
+        front = block["front"] if isinstance(block["front"], list) else []
+        block["front"] = [s for s in front if isinstance(s, list) and len(s) == 2 and all(_is_point(p) for p in s)]
+    if "territory" in block:
+        cells = block["territory"] if isinstance(block["territory"], list) else []
+        kept = []
+        for cell in cells:
+            if not isinstance(cell, dict) or not isinstance(cell.get("zone"), str):
+                continue
+            polygon = cell.get("polygon")
+            points = [p for p in polygon if _is_point(p)] if isinstance(polygon, list) else []
+            if len(points) >= 3:
+                kept.append({**cell, "polygon": points})
+        block["territory"] = kept
+    return block
+
+
+# ---------------------------------------------------------------------------- public view
+
+#: The only keys the public view lets through; anything else in the block is dropped by default.
+PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye")
+PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "owner", "waypoint", "awake")
+PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
+
+
+def _public_zone(zone: dict[str, Any]) -> dict[str, Any]:
+    out = {k: zone[k] for k in PUBLIC_ZONE_KEYS if k in zone}
+    capture = zone.get("capture")
+    if isinstance(capture, dict) and "side" in capture:
+        out["capture"] = {"side": capture["side"]}
+    return out
+
+
+def _public_bullseye(value: Any) -> Any:
+    """Bullseye is map geometry: nested tables and numbers/strings are kept, nothing else."""
+    if isinstance(value, dict):
+        return {k: _public_bullseye(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_public_bullseye(v) for v in value]
+    return value if isinstance(value, (str, int, float)) and not isinstance(value, bool) else None
+
+
+def public_view(block: dict[str, Any]) -> dict[str, Any]:
+    """The part of a ``sitac`` block that is safe to show to anyone: map geometry, no live intelligence.
+
+    This is a whitelist: a key that is not listed here never leaves, so a field added to the block
+    later stays private until it is added on purpose.
+    """
+    out: dict[str, Any] = {k: block[k] for k in PUBLIC_TOP_KEYS if k in block}
+    if "zones" in out:
+        out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)]
+    if "territory" in out:
+        out["territory"] = [{k: c[k] for k in PUBLIC_TERRITORY_KEYS if k in c}
+                            for c in out["territory"] if isinstance(c, dict)]
+    if "bullseye" in out:
+        out["bullseye"] = _public_bullseye(out["bullseye"])
+    return out
+
+
+# ------------------------------------------------------------------------------- the cache
+
+
+@dataclass
+class StateRead:
+    block: dict[str, Any]
+    mtime: float
+    #: True when the block is the last good parse, served because the file could not be read now
+    from_cache_only: bool = False
+
+
+@dataclass
+class _Entry:
+    source: Path
+    mtime_ns: int
+    size: int
+    block: dict[str, Any]
+
+
+@dataclass
+class StateReader:
+    """Reads state files, re-parsing only when ``(mtime_ns, size)`` changed.
+
+    One lock per state path: ten simultaneous requests parse once.  Only the converted ``sitac`` block
+    is kept.
+    """
+    _entries: dict[Path, _Entry] = field(default_factory=dict)
+    _locks: dict[Path, asyncio.Lock] = field(default_factory=dict)
+
+    async def read(self, state_path: Path) -> StateRead:
+        lock = self._locks.setdefault(state_path, asyncio.Lock())
+        async with lock:
+            return await self._read(state_path)
+
+    async def _read(self, state_path: Path) -> StateRead:
+        cached = self._entries.get(state_path)
+        existed = False
+        no_block = False
+        for candidate in (state_path, temporary_path(state_path)):
+            try:
+                stat = candidate.stat()
+            except OSError:
+                continue
+            existed = True
+            if cached and cached.source == candidate and (cached.mtime_ns, cached.size) == (
+                    stat.st_mtime_ns, stat.st_size):
+                return StateRead(cached.block, stat.st_mtime)
+            try:
+                block = await asyncio.to_thread(self._parse_file, candidate)
+            except CampaignError as error:
+                if error.reason == "no_sitac_block":
+                    no_block = True
+                continue
+            except OSError:
+                continue
+            self._entries[state_path] = _Entry(candidate, stat.st_mtime_ns, stat.st_size, block)
+            return StateRead(block, stat.st_mtime)
+        if cached:
+            return StateRead(cached.block, cached.mtime_ns / 1e9, from_cache_only=True)
+        if no_block:
+            raise CampaignError(404, "no_sitac_block", "the campaign state carries no sitac block")
+        if existed:
+            raise CampaignError(503, "state_unreadable", "the campaign state cannot be read")
+        raise CampaignError(503, "state_missing", "the campaign state file is missing")
+
+    @staticmethod
+    def _parse_file(path: Path) -> dict[str, Any]:
+        return parse_state(path.read_text(encoding="utf-8"))
+
+
+# ----------------------------------------------------------------------------- the envelope
+
+
+def build_envelope(campaign: Campaign, server_name: str, server_status: str, read: StateRead, *,
+                   view: str, stale_seconds: int, now: float | None = None) -> dict[str, Any]:
+    """The answer of ``/campaign/sitac`` around a block."""
+    now = time.time() if now is None else now
+    age = max(0, int(now - read.mtime))
+    running = server_status in ("Running", "Paused")
+    block = read.block
+    theatre = block.get("theatre") if isinstance(block.get("theatre"), str) else None
+    name = block.get("campaign") if isinstance(block.get("campaign"), str) else campaign.folder
+    return {
+        "key": campaign.key,
+        "server_name": server_name,
+        "campaign": name,
+        "theatre": theatre,
+        "kind": "veaf",
+        "view": view,
+        "updated_at": iso_utc(read.mtime),
+        "age_seconds": age,
+        "stale": read.from_cache_only or not running or age > stale_seconds,
+        "server_status": server_status,
+        "sitac": block if view == "full" else public_view(block),
+    }
+
+
+def iso_utc(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat().replace("+00:00", "Z")
