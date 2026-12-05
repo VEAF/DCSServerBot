@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from plugins.srs.commands import SRS
 
 from .links import enforce_reach, link_reach, match_key, parse_links
+from .models import (StatsCommunity, StatsActivity, StatsHours, StatsAircraft, StatsLeaderboard, StatsPilot,
+                     StatsCarrierBoard, StatsCarrierRecord, StatsSquadron, StatsSquadronDetail)
 from .models import (
     TopKill,
     ServerInfo,
@@ -90,8 +92,6 @@ from .models import (
     LogLine,
     LogReadResponse
 )
-from .models import (StatsCommunity, StatsActivity, StatsHours, StatsAircraft, StatsLeaderboard, StatsPilot,
-                     StatsCarrierBoard, StatsCarrierRecord, StatsSquadron, StatsSquadronDetail)
 from .logreader import (LogReader, LogSource, LogNotFound, LogRequestError, BOT_FORMAT, DCS_FORMAT,
                         DEFAULT_LINES, MAX_LINES, build_filter)
 
