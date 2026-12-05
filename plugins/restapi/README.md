@@ -223,7 +223,7 @@ curl -s -H "X-API-Key: $KEY" "https://bot.example.org/instance/log?server_name=m
 ## New Features
 
 ### Site Statistics
-The `/stats/...` routes serve the figures the bot computes each hour for its public site: community totals, weekly activity, activity by hour, most flown airframes, leaderboards, a pilot's profile and progress, the carrier board and the squadrons.
+The `/stats/...` routes serve the figures the bot computes for its public site: community totals, weekly activity, activity by hour, most flown airframes, leaderboards, a pilot's profile and progress, the carrier board and the squadrons.
 They read every server with a recorded mission, or one server with `server_name`.
 They need at least an API key, even from the loopback interface, because they carry pilot names and UCIDs.
 See [Site Statistics](API.md#site-statistics) for the parameters and the responses.
