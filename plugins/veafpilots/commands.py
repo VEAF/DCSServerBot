@@ -82,7 +82,7 @@ class VeafPilots(Plugin[VeafPilotsListener]):
 
     @tasks.loop(hours=1.0)
     async def schedule(self):
-        await self.regenerate('hourly pass' if self._last_content is not None else 'start-up')
+        await self.safe_regenerate('hourly pass' if self._last_content is not None else 'start-up')
 
     @schedule.before_loop
     async def before_schedule(self):
@@ -100,7 +100,7 @@ class VeafPilots(Plugin[VeafPilotsListener]):
             # from here on, a new trigger schedules a new pass: one arriving while this pass reads
             # the database must not be swallowed, or a removed role would last until the hourly pass
             self._pending = None
-            await self.regenerate(reason)
+            await self.safe_regenerate(reason)
 
         self._pending = asyncio.create_task(_delayed())
 
@@ -127,6 +127,14 @@ class VeafPilots(Plugin[VeafPilotsListener]):
                                   roles=tuple((role.id, role.name) for role in member.roles))
             for member_id, member in members.items()
         }
+
+    async def safe_regenerate(self, reason: str) -> bool:
+        """regenerate(), with any failure logged: an exception must not stop the hourly loop for good."""
+        try:
+            return await self.regenerate(reason)
+        except Exception as ex:
+            self.log.exception(f"veafpilots: generation failed ({reason}), file left as it is: {ex}")
+            return False
 
     async def regenerate(self, reason: str) -> bool:
         """Compute the pilots and write the file when its content changes. True when written."""
@@ -165,10 +173,12 @@ class VeafPilots(Plugin[VeafPilotsListener]):
 
     async def _read_current(self) -> str:
         try:
-            return await asyncio.to_thread(Path(self.pilots_file).read_text, encoding='utf-8')
+            raw = await asyncio.to_thread(Path(self.pilots_file).read_bytes)
+            # a hand-written file may not be UTF-8: a wrong accent must not make the whole file unreadable
+            return raw.decode('utf-8', errors='replace')
         except FileNotFoundError:
             return ''
-        except (OSError, UnicodeDecodeError) as ex:
+        except OSError as ex:
             self.log.warning(f"veafpilots: cannot read {self.pilots_file} to compare: {ex}")
             return ''
 

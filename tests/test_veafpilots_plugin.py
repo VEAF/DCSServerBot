@@ -228,3 +228,25 @@ def test_a_role_written_as_an_id_matches(tmp_path):
     asyncio.run(plugin.regenerate('test'))
     # role id 2 is Alpha's second role ("Membre VEAF" in _member order); Bravo's only role is id 1
     assert parse_pilots_file((tmp_path / 'veaf-pilots.txt').read_text(encoding='utf-8')) == {U1: Pilot('Alpha', 30)}
+
+
+def test_a_failing_pass_is_logged_and_does_not_raise(tmp_path, caplog):
+    plugin = make_plugin(tmp_path, {}, ROWS, MEMBERS)
+
+    async def broken(_ids, **_kwargs):
+        raise RuntimeError('discord is down')
+
+    plugin.bot.get_members = broken
+    with caplog.at_level(logging.ERROR, logger='test.veafpilots'):
+        assert asyncio.run(plugin.safe_regenerate('test')) is False
+    assert 'generation failed (test)' in caplog.text
+
+
+def test_a_current_file_not_in_utf8_is_still_compared(tmp_path, caplog):
+    real = tmp_path / 'veaf-pilots.txt'
+    real.write_bytes(render_lua({U1: Pilot('Alpha', 10), U3: Pilot('Zoé', 10)}).encode('cp1252'))
+    plugin = make_plugin(tmp_path, {}, ROWS, MEMBERS)
+    with caplog.at_level(logging.INFO, logger='test.veafpilots'):
+        asyncio.run(plugin.regenerate('test'))
+    assert f'raised: Alpha ({U1}) level 10 -> 50' in caplog.text
+    assert f'leaves: Zo' in caplog.text
