@@ -1,4 +1,4 @@
-"""The two campaign routes, without Discord and without a bot object.
+"""The campaign routes, without Discord and without a bot object.
 
 ``CampaignService`` answers from three callbacks (the node's instances, an instance's server, the
 config) so that the routes can be tested with the FastAPI test client; ``commands.py`` plugs the
@@ -18,7 +18,7 @@ from starlette.requests import Request
 from . import reader
 
 DEFAULT_STALE_SECONDS = 600
-VIEWS = ("public", "full")
+VIEWS = reader.VIEWS
 
 
 @dataclass(frozen=True)
@@ -132,11 +132,12 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
 
     async def sitac_route(request: Request, key: str | None = Query(default=None), server_name: str | None = Query(default=None),
                           campaign: str | None = Query(default=None),
-                          view: str = Query(default="public", pattern="^(public|full)$")):
+                          view: str = Query(default="public", pattern="^(public|advanced|full)$")):
         # belt and braces: a restapi.yaml that lets this route through with no credential (level "none")
-        # must not hand out the full view
-        if view == "full" and getattr(request.state, "auth_scheme", None) == "none":
-            return JSONResponse({"reason": "forbidden", "detail": "the full view needs a credential"}, status_code=403)
+        # must hand out the public view only.  Beyond that the website is trusted to ask for the view it
+        # grants its user: the bot has no per-key view level.
+        if view != "public" and getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": f"the {view} view needs a credential"}, status_code=403)
         try:
             return await service.sitac(key, server_name, campaign, view)
         except reader.CampaignError as error:
@@ -154,6 +155,6 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/list"))])
     if enabled("campaign/sitac"):
         router.add_api_route("/campaign/sitac", sitac_route, methods=["GET"], tags=["Campaign"],
-                             summary="The sitac block of one campaign (public or full view).",
+                             summary="The sitac block of one campaign (public, advanced or full view).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/sitac"))])
     return router

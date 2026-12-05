@@ -217,12 +217,23 @@ def clean_block(block: dict[str, Any]) -> dict[str, Any]:
     return block
 
 
-# ---------------------------------------------------------------------------- public view
+# ---------------------------------------------------------------------------------- the views
 
-#: The only keys the public view lets through; anything else in the block is dropped by default.
-PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye")
-PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "owner", "waypoint", "awake")
+#: The three levels of the map, from the least to the most informed.
+VIEWS = ("public", "advanced", "full")
+
+#: The keys the public view lets through; anything else in the block is dropped by default (whitelist).
+PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye",
+                   "convoys", "players", "support", "sides")
+PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake")
 PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
+PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
+PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude")
+PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "frequency", "tacan")
+#: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers).
+PUBLIC_SIDE_KEYS = ("resources", "stock", "credits")
+#: The only side whose stock leaves in the public and advanced views.
+PUBLIC_SIDE = "blue"
 
 
 def _public_zone(zone: dict[str, Any]) -> dict[str, Any]:
@@ -242,21 +253,71 @@ def _public_bullseye(value: Any) -> Any:
     return value if isinstance(value, (str, int, float)) and not isinstance(value, bool) else None
 
 
+def _pick_all(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [{k: i[k] for k in keys if k in i} for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
 def public_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The part of a ``sitac`` block that is safe to show to anyone: map geometry, no live intelligence.
+    """The part of a ``sitac`` block that a visitor may see: the old SITAC, and only the blue stock.
 
     This is a whitelist: a key that is not listed here never leaves, so a field added to the block
-    later stays private until it is added on purpose.
+    later stays private until it is added on purpose.  ``units`` and ``supply`` are not listed.
     """
     out: dict[str, Any] = {k: block[k] for k in PUBLIC_TOP_KEYS if k in block}
     if "zones" in out:
-        out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)]
+        out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)] \
+            if isinstance(out["zones"], list) else []
     if "territory" in out:
-        out["territory"] = [{k: c[k] for k in PUBLIC_TERRITORY_KEYS if k in c}
-                            for c in out["territory"] if isinstance(c, dict)]
+        out["territory"] = _pick_all(out["territory"], PUBLIC_TERRITORY_KEYS)
+    if "convoys" in out:
+        out["convoys"] = _pick_all(out["convoys"], PUBLIC_CONVOY_KEYS)
+    if "players" in out:
+        out["players"] = _pick_all(out["players"], PUBLIC_PLAYER_KEYS)
+    if "support" in out:
+        out["support"] = _pick_all(out["support"], PUBLIC_SUPPORT_KEYS)
     if "bullseye" in out:
         out["bullseye"] = _public_bullseye(out["bullseye"])
+    if "sides" in out:
+        sides = out["sides"] if isinstance(out["sides"], dict) else {}
+        blue = sides.get(PUBLIC_SIDE)
+        out["sides"] = {PUBLIC_SIDE: {k: blue[k] for k in PUBLIC_SIDE_KEYS if k in blue}} \
+            if isinstance(blue, dict) else {}
     return out
+
+
+def _advanced_units(units: Any) -> list[dict[str, Any]]:
+    """The units an advanced pilot knows: blue ones, and red ones that are detected; the tag is dropped.
+
+    A red unit with no ``detected`` tag is treated as not detected (the safe reading).
+    """
+    out = []
+    for unit in units if isinstance(units, list) else []:
+        if not isinstance(unit, dict):
+            continue
+        if unit.get("side") != PUBLIC_SIDE and unit.get("detected") is not True:
+            continue
+        out.append({k: v for k, v in unit.items() if k != "detected"})
+    return out
+
+
+def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
+    """The public view, plus the detected units and the blue part of the supply (both optional)."""
+    out = public_view(block)
+    if "units" in block:
+        out["units"] = _advanced_units(block["units"])
+    supply = block.get("supply")
+    if isinstance(supply, dict) and isinstance(supply.get(PUBLIC_SIDE), dict):
+        out["supply"] = {PUBLIC_SIDE: supply[PUBLIC_SIDE]}
+    return out
+
+
+def view_of(block: dict[str, Any], view: str) -> dict[str, Any]:
+    """The block as a view shows it; an unknown view is the public one (never more)."""
+    if view == "full":
+        return block
+    if view == "advanced":
+        return advanced_view(block)
+    return public_view(block)
 
 
 # ------------------------------------------------------------------------------- the cache
@@ -352,7 +413,7 @@ def build_envelope(campaign: Campaign, server_name: str, server_status: str, rea
         "age_seconds": age,
         "stale": read.from_cache_only or not running or age > stale_seconds,
         "server_status": server_status,
-        "sitac": block if view == "full" else public_view(block),
+        "sitac": view_of(block, view),
     }
 
 

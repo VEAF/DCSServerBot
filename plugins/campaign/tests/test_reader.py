@@ -167,8 +167,15 @@ def test_clean_block_drops_malformed_entries_only():
 ALLOWED_PATHS = {
     ("theatre",), ("campaign",), ("updated",), ("connections",), ("front",), ("zones",), ("territory",),
     ("zones", "name"), ("zones", "kind"), ("zones", "lat"), ("zones", "lon"), ("zones", "owner"),
-    ("zones", "waypoint"), ("zones", "awake"), ("zones", "capture"), ("zones", "capture", "side"),
+    ("zones", "mgrs"), ("zones", "waypoint"), ("zones", "awake"), ("zones", "capture"), ("zones", "capture", "side"),
     ("territory", "zone"), ("territory", "owner"), ("territory", "polygon"),
+    ("convoys",), ("players",), ("support",), ("sides",),
+    ("convoys", "side"), ("convoys", "from"), ("convoys", "to"), ("convoys", "units"),
+    ("players", "playerName"), ("players", "unitType"), ("players", "coalition"), ("players", "latitude"),
+    ("players", "longitude"), ("players", "altitude"),
+    ("support", "name"), ("support", "kind"), ("support", "side"), ("support", "alive"), ("support", "latitude"),
+    ("support", "longitude"), ("support", "altitude"), ("support", "frequency"), ("support", "tacan"),
+    ("sides", "blue"), ("sides", "blue", "resources"), ("sides", "blue", "credits"), ("sides", "blue", "stock"),
 }
 
 
@@ -192,7 +199,7 @@ def test_public_view_only_shows_whitelisted_paths_even_for_new_fields():
     block["bullseye"] = {"lat": 1, "lon": 2}
     public = reader.public_view(block)
     assert set(public) <= {"theatre", "campaign", "updated", "zones", "connections", "front", "territory",
-                           "bullseye"}
+                           "bullseye", "convoys", "players", "support", "sides"}
     paths = set(key_paths({k: v for k, v in public.items() if k != "bullseye"}))
     assert paths <= ALLOWED_PATHS, paths - ALLOWED_PATHS
     assert public["bullseye"] == {"lat": 1, "lon": 2}
@@ -201,11 +208,12 @@ def test_public_view_only_shows_whitelisted_paths_even_for_new_fields():
 def test_public_view_drops_the_live_intelligence():
     block = reader.parse_state(text_of(FIXTURES / GOOD))
     public = reader.public_view(block)
-    for secret in ("players", "playerStats", "ejectedPilots", "missions", "support", "sides", "convoys"):
+    for secret in ("playerStats", "ejectedPilots", "missions"):
         assert secret in block and secret not in public
     assert "garrison" not in public["zones"][0] and "structures" not in public["zones"][2]
     assert public["zones"][1]["capture"] == {"side": "blue"}  # the seconds are dropped
     assert "seconds" not in str(public)
+    assert public["sides"] == {"blue": {"resources": 600, "credits": 1915}}  # the red stock stays home
 
 
 # ----------------------------------------------------------------------- cache and fallbacks
@@ -299,5 +307,6 @@ def test_envelope_fields_and_views():
     e = envelope("Running", 42)
     assert e["key"] == f"srv@{GOOD}" and e["campaign"] == "Bouclier de l'Oronte" and e["theatre"] == "Syria"
     assert e["view"] == "public" and e["age_seconds"] == 42 and e["updated_at"].endswith("Z")
-    assert "players" not in e["sitac"]
-    assert "players" in envelope("Running", 1, view="full")["sitac"]
+    assert "playerStats" not in e["sitac"] and "red" not in e["sitac"]["sides"]
+    assert "playerStats" in envelope("Running", 1, view="full")["sitac"]
+    assert "playerStats" not in envelope("Running", 1, view="advanced")["sitac"]

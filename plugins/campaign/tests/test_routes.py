@@ -119,9 +119,10 @@ def test_sitac_public_by_default_and_full(client):
     body = r.json()
     assert body["view"] == "public" and body["server_name"] == "My Server One" and body["kind"] == "veaf"
     assert body["stale"] is False and body["server_status"] == "Running" and body["theatre"] == "Syria"
-    assert "players" not in body["sitac"] and len(body["sitac"]["zones"]) == 5
+    assert "playerStats" not in body["sitac"] and "red" not in body["sitac"]["sides"] and len(body["sitac"]["zones"]) == 5
     full = get_sitac(client, key=f"inst1@{GOOD}", view="full").json()
-    assert full["view"] == "full" and full["sitac"]["players"][0]["playerName"] == "Zip"
+    assert full["view"] == "full" and full["sitac"]["playerStats"]["Zip"]["Points"] == 420
+    assert full["sitac"]["sides"]["red"]["resources"] == 250
     assert full["sitac"]["sides"]["blue"]["credits"] == 1915
 
 
