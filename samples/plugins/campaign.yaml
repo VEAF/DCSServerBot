@@ -1,0 +1,6 @@
+# config/plugins/campaign.yaml  (everything is optional)
+# Serves persistent-campaign state files through the REST API. Needs the restapi plugin, listed before this one.
+DEFAULT:
+  instances: [foothold2_server]     # search only these instances (default: all)
+  folders_exclude: '\.before-reset-' # Saves sub-folders matching this regex are not campaigns
+  stale_seconds: 600                # a file older than this, with its server running, is served stale=true

@@ -196,7 +196,7 @@ DCSServerBot categorizes plugins into **default core plugins** and **optional/cu
   - `gamemaster`
   - `creditsystem`
   - `cloud`
-- **Optional & Custom Plugins**: Any additional built-in plugins (e.g. `serverstats`, `motd`, `greenieboard`, `punishment`, `slotblocking`, `music`, `funkman`, `modmanager`, `commands`, `restapi`) as well as **any new custom plugins you develop** must be registered under `opt_plugins` in `config/main.yaml`.
+- **Optional & Custom Plugins**: Any additional built-in plugins (e.g. `serverstats`, `motd`, `greenieboard`, `punishment`, `slotblocking`, `music`, `funkman`, `modmanager`, `commands`, `restapi`, `campaign`) as well as **any new custom plugins you develop** must be registered under `opt_plugins` in `config/main.yaml`.
 
 ### Configuration in `config/main.yaml`
 

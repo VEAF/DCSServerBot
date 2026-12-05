@@ -1,0 +1,28 @@
+type: map
+nullable: false
+mapping:
+  DEFAULT:
+    type: map
+    nullable: false
+    desc: Section applied to the whole bot; every route reads the node's instances.
+    example: |
+      instances: [foothold2_server]
+      folders_exclude: '\.before-reset-'
+      stale_seconds: 600
+    mapping:
+      instances:
+        type: seq
+        nullable: false
+        desc: Only these instances are searched. Default, all the instances of the node.
+        sequence:
+          - type: str
+      folders_exclude:
+        type: str
+        nullable: false
+        range: {min: 1}
+        desc: Regular expression; a Saves sub-folder whose name matches is not a campaign (backup folders for instance).
+      stale_seconds:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: A state file older than this while its server runs is served with stale=true. Default 600.
