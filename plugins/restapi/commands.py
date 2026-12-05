@@ -3342,6 +3342,14 @@ class RestAPI(Plugin):
             cursor = await conn.execute("SELECT DISTINCT server_name FROM missions")
             return SimpleNamespace(servers=frozenset(row[0] for row in await cursor.fetchall() if row[0]))
 
+    @staticmethod
+    def _stats_ucid(ucid: str) -> str:
+        """A UCID parameter without its surrounding blanks; a blank one is a 422, not an empty read."""
+        wanted = ucid.strip()
+        if not wanted:
+            raise HTTPException(status_code=422, detail="ucid must not be blank.")
+        return wanted
+
     async def _stats_call(self, coro):
         """Run a site_reads call; a missing statistics view is a 503, not a 500."""
         try:
@@ -3382,6 +3390,7 @@ class RestAPI(Plugin):
 
     async def stats_pilot(self, ucid: str = Query(..., min_length=1), period: str = Query(default="quarter"),
                           server_name: str | None = Query(default=None)) -> StatsPilot:
+        ucid = self._stats_ucid(ucid)
         scope = await self._stats_scope(server_name)
         profile = await self._stats_call(site_reads.pilot_profile(scope, self.apool, ucid))
         if not profile.get("found"):
@@ -3401,6 +3410,7 @@ class RestAPI(Plugin):
 
     async def stats_carrier_pilot(self, ucid: str = Query(..., min_length=1), offset: int = Query(default=0, ge=0),
                                   server_name: str | None = Query(default=None)) -> StatsCarrierRecord:
+        ucid = self._stats_ucid(ucid)
         scope = await self._stats_scope(server_name)
         record = await self._stats_call(site_reads.carrier_record(scope, self.apool, ucid, offset))
         if record is None:
