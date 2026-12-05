@@ -1,0 +1,71 @@
+type: map
+nullable: false
+mapping:
+  DEFAULT:
+    type: map
+    nullable: false
+    desc: Section applied to the whole bot; the pilots file is shared by every server.
+    example: |
+      file: '%USERPROFILE%\Saved Games\veaf-pilots.txt'
+      dry_run: true
+      roles:
+        DCS Super Admin: 99
+        DCS Admin: 50
+        Membre VEAF: 10
+    mapping:
+      file:
+        type: str
+        nullable: false
+        range: {min: 1}
+        desc: Path of the pilots file the VEAF hook reads; environment variables and ~ are expanded.
+        example: '%USERPROFILE%\Saved Games\veaf-pilots.txt'
+      dry_run:
+        type: bool
+        nullable: false
+        desc: Write to dry_run_file instead of file, and log what the real file would gain and lose. Default true.
+        example: "true"
+      dry_run_file:
+        type: str
+        nullable: false
+        range: {min: 1}
+        desc: File written in a dry run. Default is the pilots file name with .generated before the extension.
+        example: '%USERPROFILE%\Saved Games\veaf-pilots.generated.txt'
+      roles:
+        type: map
+        nullable: false
+        desc: Discord role name (or role id) to level; a member with several roles gets the highest.
+        example: |
+          DCS Super Admin: 99
+          DCS Admin: 50
+          Membre VEAF: 10
+        mapping:
+          regex;(.+):
+            type: int
+            nullable: false
+            desc: Level given by this role.
+            example: "10"
+      exceptions:
+        type: map
+        nullable: false
+        desc: UCID to entry; an exception always wins over the level the roles give.
+        example: |
+          "0123456789ABCDEF012345-AdminVEAF":
+            name: Server administrator
+            level: 100
+        mapping:
+          regex;(.+):
+            type: map
+            nullable: false
+            mapping:
+              name:
+                type: str
+                nullable: false
+                range: {min: 1}
+                desc: Name written in the file. Default is the member's Discord name.
+                example: "Server administrator"
+              level:
+                type: int
+                required: true
+                nullable: false
+                desc: Level written in the file, whatever the roles say.
+                example: "100"
