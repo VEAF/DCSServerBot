@@ -88,18 +88,10 @@ from .models import (
     LogFileInfo,
     LogFilesResponse,
     LogLine,
-    LogReadResponse,
-    StatsCommunity,
-    StatsActivity,
-    StatsHours,
-    StatsAircraft,
-    StatsLeaderboard,
-    StatsPilot,
-    StatsCarrierBoard,
-    StatsCarrierRecord,
-    StatsSquadron,
-    StatsSquadronDetail
+    LogReadResponse
 )
+from .models import (StatsCommunity, StatsActivity, StatsHours, StatsAircraft, StatsLeaderboard, StatsPilot,
+                     StatsCarrierBoard, StatsCarrierRecord, StatsSquadron, StatsSquadronDetail)
 from .logreader import (LogReader, LogSource, LogNotFound, LogRequestError, BOT_FORMAT, DCS_FORMAT,
                         DEFAULT_LINES, MAX_LINES, build_filter)
 
