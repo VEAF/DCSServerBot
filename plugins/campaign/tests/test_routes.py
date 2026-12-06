@@ -48,9 +48,11 @@ class World:
         self.config = {}
         for name in ("inst1", "inst2"):
             saves = root / name / "Missions" / "Saves"
-            shutil.copytree(FIXTURES, saves)
+            # shutil.copy, not copy2: a fresh mtime, else the state looks older than stale_seconds
+            shutil.copytree(FIXTURES, saves, copy_function=shutil.copy)
         shutil.copytree(root / "inst1" / "Missions" / "Saves" / GOOD,
-                        root / "inst1" / "Missions" / "Saves" / "Bouclier.before-reset-20261118")
+                        root / "inst1" / "Missions" / "Saves" / "Bouclier.before-reset-20261118",
+                        copy_function=shutil.copy)
 
     def instances(self):
         return [

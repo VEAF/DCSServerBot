@@ -488,16 +488,16 @@ class StateReader:
         candidates = sorted(((p, s) for p, s in present if s.kind == "complete"), key=lambda ps: ps[1].seq or 0,
                             reverse=True)
         if not candidates:
+            # the writer's reload order: a whole legacy persistent.state, then a whole legacy .tmp whatever
+            # persistent.state holds (a cut slot included)
             first_slot = slots[0][1]
             if first_slot is not None and first_slot.kind == "legacy":
                 candidates.append((first, first_slot))
-            if first_slot is None or first_slot.seq is None:
-                # not a slot: a legacy file missing or cut short, whose complete temporary was written before it
-                temporary_slot = await self._slot(temporary)
-                if temporary_slot is not None:
-                    present.append((temporary, temporary_slot))
-                    if temporary_slot.kind == "legacy":
-                        candidates.append((temporary, temporary_slot))
+            temporary_slot = await self._slot(temporary)
+            if temporary_slot is not None:
+                present.append((temporary, temporary_slot))
+                if temporary_slot.kind == "legacy":
+                    candidates.append((temporary, temporary_slot))
         no_block = False
         for _, slot in candidates:
             if slot.block is not None:

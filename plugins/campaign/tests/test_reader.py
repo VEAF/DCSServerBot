@@ -393,6 +393,31 @@ def test_a_legacy_file_while_the_first_slot_is_drained(folder):
     assert read_theatre(folder) == "Done"  # a whole slot is worth more than the legacy file
 
 
+def test_a_cut_slot_and_a_whole_temporary_serves_the_temporary(folder):
+    # the writer's reload takes the whole legacy .tmp whatever persistent.state holds, a cut slot included
+    slot_a(folder).write_text(cut(slot_text(5, "Cut")), encoding="utf-8")
+    reader.temporary_path(slot_a(folder)).write_text(text_of(FIXTURES / GOOD).replace("Syria", "Tmp"),
+                                                     encoding="utf-8")
+    got = run(reader.StateReader().read(slot_a(folder)))
+    assert got.block["theatre"] == "Tmp" and not got.from_cache_only
+
+
+def test_a_cut_legacy_file_and_a_whole_temporary_serves_the_temporary(folder):
+    whole = text_of(FIXTURES / GOOD)
+    slot_a(folder).write_text(cut(whole), encoding="utf-8")
+    reader.temporary_path(slot_a(folder)).write_text(whole.replace("Syria", "Tmp"), encoding="utf-8")
+    assert read_theatre(folder) == "Tmp"
+
+
+def test_a_cut_slot_tmp_is_never_read_as_a_slot(folder):
+    # a .tmp that is itself a slot is not a legacy file
+    slot_a(folder).write_text(cut(slot_text(5)), encoding="utf-8")
+    reader.temporary_path(slot_a(folder)).write_text(slot_text(4, "TmpSlot"), encoding="utf-8")
+    with pytest.raises(reader.CampaignError) as e:
+        run(reader.StateReader().read(slot_a(folder)))
+    assert e.value.reason == "state_unreadable"
+
+
 def test_no_whole_slot_serves_the_last_whole_copy_in_memory(folder):
     r = reader.StateReader()
     slot_a(folder).write_text(slot_text(1, "First"), encoding="utf-8")
