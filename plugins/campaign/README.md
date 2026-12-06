@@ -57,15 +57,15 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
-| top level | `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `supply` | the whole block |
+| top level | `player_side` (always: `blue` or `red`), `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `supply` | the whole block (`player_side` as written, absent from older files) |
 | zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side` | same as `public` | adds `garrison`, `structures`, `capture.seconds`, ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
 | convoy | `side`, `from`, `to`, `units` | same | whole |
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
-| `sides` | **blue only**: `resources`, `stock`, `credits` | same | both sides, whole |
-| `units` | absent | blue units, and red units with `detected: true` (a red unit with no tag counts as undetected); per unit `side`, `kind`, `type`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route` (the `detected` tag does not leave) | every unit, whole, tagged |
-| `supply` | absent | the **blue** side only (`supply.blue`), if present: `stock`, `per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
+| `sides` | **the players' side only**: `resources`, `stock`, `credits` | same | both sides, whole |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route` (the `detected` tag does not leave) | every unit, whole, tagged |
+| `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
 | supply delivery | absent | `zone`, `source`, `how`, `phase`, `eta`, `cost`, `route` | whole |
@@ -75,7 +75,9 @@ Public and advanced are **whitelists**, at every level: a field added to the blo
 A `route` (of a unit or a delivery) leaves as its `[lat, lon]` pairs only.
 `units` (`{side, kind, type, group, lat, lon, mgrs, zone, detected, route}`, `route` only on convoys) and `supply` are written by the campaign tooling; they may be absent from older state files, and an absent key never breaks a view.
 `supply` holds, per side (`blue`, `red`): `stock` and `per_hour` (resource points); `factories` `[{zone, standing, total}]`; `routes` `[{zone, source, kind, delay}]`, or `{zone, cut_off: true}` for a zone no source reaches; `deliveries` `[{zone, source, how, phase, eta, cost, route}]`, where `how` is `convoy`, `staged`, `helicopter` or `timer`, `phase` is `waiting_calm`, `waiting_delay`, `staged`, `on_road`, `in_the_air` or `landed`, `delay` and `eta` are seconds, `cost` is the resource points the delivery was paid, and `route` is its path as `[lat, lon]` pairs.
-`sides` is read as `resources` (the current writer) or `stock`, plus `credits`; the red side never leaves in `public` or `advanced`.
+**The players' side** is the block's `player_side` key (`blue` or `red`, written by the campaign from its `player_side` option); absent (older files) or any other value reads as `blue`. The `public` and `advanced` views always carry the side they were cut for, so the website knows which side it shows.
+`sides` is read as `resources` (the current writer) or `stock`, plus `credits`; the enemy side never leaves in `public` or `advanced`.
+A save file cut in the middle of a multi-byte character (a player's name) is a cut file like any other: never served, and `/campaign/list` still answers.
 
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.

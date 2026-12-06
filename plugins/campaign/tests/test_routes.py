@@ -194,6 +194,16 @@ def test_two_slots_serve_the_whole_one_and_list_its_time(client, world):
     assert row["theatre"] == "SlotTwo" and row["updated_at"] == "2023-11-14T22:13:20Z"
 
 
+def test_a_state_cut_in_the_middle_of_a_character_lists_and_answers_503(client, world):
+    path = world.state()
+    data = path.read_text(encoding="utf-8").replace('"Zip"', '"Zé"').encode("utf-8")
+    path.write_bytes(data[: data.index("é".encode("utf-8")) + 1])
+    r = client.get("/serverapi/campaign/list", headers=HEAD)
+    assert r.status_code == 200 and f"inst1@{GOOD}" in [row["key"] for row in r.json()]
+    r = get_sitac(client, key=f"inst1@{GOOD}")
+    assert r.status_code == 503 and r.json()["reason"] == "state_unreadable"
+
+
 def test_state_unreadable_is_503_then_cache_serves_stale(client, world):
     key = f"inst1@{GOOD}"
     path = world.state()

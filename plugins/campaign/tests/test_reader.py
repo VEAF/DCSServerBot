@@ -180,7 +180,7 @@ def test_clean_block_drops_malformed_entries_only():
 
 #: every key path the public view may ever show (list levels are transparent)
 ALLOWED_PATHS = {
-    ("theatre",), ("campaign",), ("updated",), ("connections",), ("front",), ("zones",), ("territory",),
+    ("theatre",), ("campaign",), ("updated",), ("player_side",), ("connections",), ("front",), ("zones",), ("territory",),
     ("zones", "name"), ("zones", "kind"), ("zones", "lat"), ("zones", "lon"), ("zones", "owner"),
     ("zones", "mgrs"), ("zones", "waypoint"), ("zones", "awake"), ("zones", "capture"), ("zones", "capture", "side"),
     ("territory", "zone"), ("territory", "owner"), ("territory", "polygon"),
@@ -213,7 +213,7 @@ def test_public_view_only_shows_whitelisted_paths_even_for_new_fields():
     block["territory"][0]["newCellSecret"] = 1
     block["bullseye"] = {"lat": 1, "lon": 2}
     public = reader.public_view(block)
-    assert set(public) <= {"theatre", "campaign", "updated", "zones", "connections", "front", "territory",
+    assert set(public) <= {"theatre", "campaign", "updated", "player_side", "zones", "connections", "front", "territory",
                            "bullseye", "convoys", "players", "support", "sides"}
     paths = set(key_paths({k: v for k, v in public.items() if k != "bullseye"}))
     assert paths <= ALLOWED_PATHS, paths - ALLOWED_PATHS
@@ -416,6 +416,29 @@ def test_a_cut_slot_tmp_is_never_read_as_a_slot(folder):
     with pytest.raises(reader.CampaignError) as e:
         run(reader.StateReader().read(slot_a(folder)))
     assert e.value.reason == "state_unreadable"
+
+
+def half_a_character(text):
+    """The bytes of a file cut in the middle of a two-byte UTF-8 character (a player's name)."""
+    data = text.replace('["playerName"]="Zip"', '["playerName"]="Zé"').encode("utf-8")
+    at = data.index("é".encode("utf-8")) + 1
+    return data[:at]
+
+
+def test_a_slot_cut_in_the_middle_of_a_character_is_cut_not_an_error(folder):
+    slot_a(folder).write_bytes(half_a_character(slot_text(5)))
+    with pytest.raises(reader.CampaignError) as e:
+        run(reader.StateReader().read(slot_a(folder)))
+    assert (e.value.status, e.value.reason) == (503, "state_unreadable")
+    slot_b(folder).write_text(slot_text(4, "Whole"), encoding="utf-8")
+    assert read_theatre(folder) == "Whole"
+
+
+def test_a_legacy_file_cut_in_the_middle_of_a_character_falls_back_on_the_temporary(folder):
+    whole = text_of(FIXTURES / GOOD)
+    slot_a(folder).write_bytes(half_a_character(whole))
+    reader.temporary_path(slot_a(folder)).write_text(whole.replace("Syria", "Tmp"), encoding="utf-8")
+    assert read_theatre(folder) == "Tmp"
 
 
 def test_no_whole_slot_serves_the_last_whole_copy_in_memory(folder):

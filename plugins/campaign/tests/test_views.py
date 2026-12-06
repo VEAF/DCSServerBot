@@ -157,6 +157,59 @@ def test_full_is_the_whole_block():
     assert out["supply"]["red"]["deliveries"][0]["how"] == "staged"
 
 
+def red_campaign():
+    """The same block, for a campaign whose players fly red: the players' side is red, the enemy blue."""
+    block = new_block()
+    block["player_side"] = "red"
+    block["sides"]["red"]["credits"] = 77
+    block["units"] = [
+        unit("red", "ground", "T-72B", "red own", 36.3, 36.9, "Kafr Naya", True),
+        unit("red", "ground", "T-90", "red own untagged", 36.2, 37.0, "Aleppo", None),
+        unit("blue", "ground", "M-1 Abrams", "blue seen", 36.5, 36.9, "Minakh", True),
+        unit("blue", "sam", "Patriot", "blue hidden", 36.5, 36.9, "Minakh", False),
+        unit("blue", "ground", "M-2 Bradley", "blue untagged", 36.5, 36.9, "Minakh", None),
+    ]
+    for u in block["units"]:
+        if u["detected"] is None:
+            del u["detected"]
+    return block
+
+
+def test_red_campaign_public_serves_the_red_side_only():
+    out = reader.public_view(red_campaign())
+    assert out["player_side"] == "red"
+    assert set(out["sides"]) == {"red"} and out["sides"]["red"]["stock"] == 7654321
+    assert out["sides"]["red"]["credits"] == 77
+    assert "1915" not in str(out["sides"]) and "supply" not in out and "units" not in out
+
+
+def test_red_campaign_advanced_serves_red_units_detected_blue_and_red_supply():
+    out = reader.advanced_view(red_campaign())
+    assert out["player_side"] == "red"
+    # the players' side passes whatever its tag; the other side only when detected is True
+    assert groups(out["units"]) == ["red own", "red own untagged", "blue seen"]
+    assert set(out["supply"]) == {"red"} and out["supply"]["red"]["stock"] == 7654321
+    assert "Incirlik" not in str(out) and set(out["sides"]) == {"red"}
+
+
+def test_red_campaign_full_serves_both():
+    block = red_campaign()
+    out = reader.view_of(block, "full")
+    assert out == block and set(out["supply"]) == {"blue", "red"} and len(out["units"]) == 5
+
+
+@pytest.mark.parametrize("value", [None, "neutral", "RED", 1, ["red"]])
+def test_absent_or_unknown_player_side_is_blue(value):
+    block = new_block()
+    if value is not None:
+        block["player_side"] = value
+    for view in ("public", "advanced"):
+        out = reader.view_of(block, view)
+        assert out["player_side"] == "blue" and set(out["sides"]) == {"blue"}
+    assert set(reader.advanced_view(block)["supply"]) == {"blue"}
+    assert groups(reader.advanced_view(block)["units"]) == ["blue assault 1", "red seen"]
+
+
 def test_unknown_view_is_never_more_than_public():
     assert reader.view_of(new_block(), "secret") == reader.public_view(new_block())
 
@@ -166,12 +219,13 @@ def test_absent_keys_break_no_view():
     for view in reader.VIEWS:
         out = reader.view_of(old, view)
         assert "units" not in out and "supply" not in out
-    assert reader.advanced_view({}) == {}
+    assert reader.advanced_view({}) == {"player_side": "blue"}
     # malformed values are ignored, not fatal
     odd = {"units": "x", "supply": [1], "sides": [], "players": {}, "convoys": [1], "zones": "z"}
-    assert reader.advanced_view(odd) == {"zones": [], "convoys": [], "players": [], "sides": {}, "units": []}
+    assert reader.advanced_view(odd) == {"player_side": "blue", "zones": [], "convoys": [], "players": [],
+                                         "sides": {}, "units": []}
     assert reader.advanced_view({"units": [1, {"side": "blue"}], "supply": {"red": {}}}) == {
-        "units": [{"side": "blue"}]}
+        "player_side": "blue", "units": [{"side": "blue"}]}
 
 
 def test_public_whitelist_holds_for_new_fields_in_nested_entries():
@@ -251,6 +305,16 @@ def test_route_full(client):
     assert body["units"][2]["detected"] is False
     assert body["sides"]["red"]["stock"] == 7654321 and body["supply"]["red"]["stock"] == 7654321
     assert body["supply"]["red"]["deliveries"][0]["route"] == [[36.37, 36.84]]
+
+
+def test_route_red_campaign(client, tmp_path):
+    state = tmp_path / "inst1" / "Missions" / "Saves" / GOOD / reader.STATE_FILE_NAME
+    state.write_text("return {[\"sitac\"]=" + lua(red_campaign()) + "}", encoding="utf-8")
+    public = sitac(client)["sitac"]
+    assert public["player_side"] == "red" and set(public["sides"]) == {"red"}
+    advanced = sitac(client, "advanced")["sitac"]
+    assert groups(advanced["units"]) == ["red own", "red own untagged", "blue seen"]
+    assert set(advanced["supply"]) == {"red"} and "blue hidden" not in str(advanced)
 
 
 def test_route_old_state_has_no_units_in_any_view(client):

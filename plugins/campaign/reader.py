@@ -286,8 +286,18 @@ PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longit
 PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "frequency", "tacan")
 #: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers).
 PUBLIC_SIDE_KEYS = ("resources", "stock", "credits")
-#: The only side whose stock leaves in the public and advanced views.
-PUBLIC_SIDE = "blue"
+#: The sides a campaign's players may fly, and the one assumed when the block does not say (older writers).
+PLAYER_SIDES = ("blue", "red")
+DEFAULT_PLAYER_SIDE = "blue"
+
+
+def player_side_of(block: dict[str, Any]) -> str:
+    """The players' side, the only one whose stock and supply leave in the public and advanced views.
+
+    Read from the block's ``player_side`` key; absent or any value other than ``blue``/``red`` reads as blue.
+    """
+    side = block.get("player_side")
+    return side if isinstance(side, str) and side in PLAYER_SIDES else DEFAULT_PLAYER_SIDE
 
 
 def _public_zone(zone: dict[str, Any]) -> dict[str, Any]:
@@ -312,12 +322,15 @@ def _pick_all(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 def public_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The part of a ``sitac`` block that a visitor may see: the old SITAC, and only the blue stock.
+    """The part of a ``sitac`` block that a visitor may see: the old SITAC, and only the players' side stock.
 
     This is a whitelist: a key that is not listed here never leaves, so a field added to the block
     later stays private until it is added on purpose.  ``units`` and ``supply`` are not listed.
+    ``player_side`` always leaves, as the side the view was cut for (blue when the block does not say).
     """
+    own = player_side_of(block)
     out: dict[str, Any] = {k: block[k] for k in PUBLIC_TOP_KEYS if k in block}
+    out["player_side"] = own
     if "zones" in out:
         out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)] \
             if isinstance(out["zones"], list) else []
@@ -333,9 +346,8 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
         out["bullseye"] = _public_bullseye(out["bullseye"])
     if "sides" in out:
         sides = out["sides"] if isinstance(out["sides"], dict) else {}
-        blue = sides.get(PUBLIC_SIDE)
-        out["sides"] = {PUBLIC_SIDE: {k: blue[k] for k in PUBLIC_SIDE_KEYS if k in blue}} \
-            if isinstance(blue, dict) else {}
+        mine = sides.get(own)
+        out["sides"] = {own: {k: mine[k] for k in PUBLIC_SIDE_KEYS if k in mine}} if isinstance(mine, dict) else {}
     return out
 
 
@@ -361,12 +373,12 @@ def _pick_with_path(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return out
 
 
-def _advanced_units(units: Any) -> list[dict[str, Any]]:
-    """The units an advanced pilot knows: blue ones, and red ones that are detected; the tag is dropped.
+def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
+    """The units an advanced pilot knows: the players' side ones, and the others that are detected; the tag is dropped.
 
-    A red unit with no ``detected`` tag is treated as not detected (the safe reading).
+    A unit of another side with no ``detected`` tag is treated as not detected (the safe reading).
     """
-    known = [u for u in units if isinstance(u, dict) and (u.get("side") == PUBLIC_SIDE or u.get("detected") is True)] \
+    known = [u for u in units if isinstance(u, dict) and (u.get("side") == own or u.get("detected") is True)] \
         if isinstance(units, list) else []
     return _pick_with_path(known, ADVANCED_UNIT_KEYS)
 
@@ -382,16 +394,17 @@ def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
 
 
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The public view, plus the detected units and the blue part of the supply (both optional).
+    """The public view, plus the detected units and the players' side part of the supply (both optional).
 
     A whitelist like the public view: a key VMCT adds later to a unit or to the supply stays out until listed.
     """
+    own = player_side_of(block)
     out = public_view(block)
     if "units" in block:
-        out["units"] = _advanced_units(block["units"])
+        out["units"] = _advanced_units(block["units"], own)
     supply = block.get("supply")
-    if isinstance(supply, dict) and isinstance(supply.get(PUBLIC_SIDE), dict):
-        out["supply"] = {PUBLIC_SIDE: _advanced_supply(supply[PUBLIC_SIDE])}
+    if isinstance(supply, dict) and isinstance(supply.get(own), dict):
+        out["supply"] = {own: _advanced_supply(supply[own])}
     return out
 
 
@@ -471,7 +484,11 @@ class StateReader:
     @staticmethod
     def _load(path: Path, mtime_ns: int, size: int, mtime: float) -> _Slot:
         # the stat is taken before the read: a file that grows meanwhile has a new stat at the next read
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            # cut in the middle of a multi-byte character (a player's name): a file cut short, never served
+            return _Slot(mtime_ns, size, mtime, "cut", None)
         kind, seq = slot_kind(text)
         slot = _Slot(mtime_ns, size, mtime, kind, seq)
         if kind != "cut":
