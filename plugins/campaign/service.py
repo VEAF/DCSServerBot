@@ -60,17 +60,19 @@ class CampaignService:
         out = []
         for campaign, info in self._campaigns():
             theatre = None
+            mtime = None
             try:
                 # cached: the first call parses, the next ones only stat
                 read = await self.reader.read(campaign.state_path)
                 theatre = read.block.get("theatre") if isinstance(read.block.get("theatre"), str) else None
+                mtime = read.mtime  # the time of the save served, not of a slot being written
             except reader.CampaignError:
                 pass  # listed all the same: /campaign/sitac says why it cannot be served
-            try:
-                mtime = max(p.stat().st_mtime for p in (campaign.state_path, reader.temporary_path(
-                    campaign.state_path)) if p.exists())
-            except (OSError, ValueError):
-                mtime = None
+            if mtime is None:
+                try:
+                    mtime = max(p.stat().st_mtime for p in reader.state_files(campaign.state_path) if p.exists())
+                except (OSError, ValueError):
+                    mtime = None
             out.append({
                 "key": campaign.key,
                 "server_name": info.server_name or info.name,

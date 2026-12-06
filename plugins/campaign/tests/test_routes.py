@@ -177,6 +177,21 @@ def test_state_missing_serves_the_temporary(client, world):
     assert get_sitac(client, key=f"inst1@{GOOD}").status_code == 200
 
 
+def test_two_slots_serve_the_whole_one_and_list_its_time(client, world):
+    path = world.state()
+    whole = path.read_text(encoding="utf-8")
+    slot = 'return {["seq"]=2,' + whole[len("return {"):].rstrip("\n").replace("Syria", "SlotTwo") \
+        + "\n-- VEAF-STATE-COMPLETE 2\n"
+    reader.second_slot_path(path).write_text(slot, encoding="utf-8")
+    os.utime(reader.second_slot_path(path), (1_700_000_000, 1_700_000_000))
+    # the older slot is being written: header of seq 3, no keyword yet, and the newest file on disk
+    path.write_text('return {["seq"]=3,' + whole[len("return {"):len(whole) // 2], encoding="utf-8")
+    body = get_sitac(client, key=f"inst1@{GOOD}").json()
+    assert body["theatre"] == "SlotTwo" and body["updated_at"] == "2023-11-14T22:13:20Z"
+    row = {r["key"]: r for r in client.get("/serverapi/campaign/list", headers=HEAD).json()}[f"inst1@{GOOD}"]
+    assert row["theatre"] == "SlotTwo" and row["updated_at"] == "2023-11-14T22:13:20Z"
+
+
 def test_state_unreadable_is_503_then_cache_serves_stale(client, world):
     key = f"inst1@{GOOD}"
     path = world.state()

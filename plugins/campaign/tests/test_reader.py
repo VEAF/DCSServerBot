@@ -298,6 +298,133 @@ def test_read_errors_without_a_cache(saves):
     assert (e.value.status, e.value.reason) == (404, "no_sitac_block")
 
 
+# ------------------------------------------------------------- two slots (FEAT-CAMPAIGN-SAVE-INCREMENTAL)
+
+
+def slot_text(seq, theatre="Syria", keyword_seq="same"):
+    """A state as the slot writer writes it: ``seq`` first in the table, the keyword on the last line."""
+    body = text_of(FIXTURES / GOOD).replace('["theatre"]="Syria"', f'["theatre"]="{theatre}"')
+    assert body.startswith("return {")
+    text = f'return {{["seq"]={seq},' + body[len("return {"):].rstrip("\n")
+    keyword = seq if keyword_seq == "same" else keyword_seq
+    return text + (f"\n-- VEAF-STATE-COMPLETE {keyword}\n" if keyword is not None else "\n")
+
+
+def cut(text):
+    return text[: len(text) // 2]
+
+
+@pytest.fixture
+def folder(tmp_path):
+    root = tmp_path / "Saves" / "Camp"
+    root.mkdir(parents=True)
+    return root
+
+
+def slot_a(folder):
+    return folder / reader.STATE_FILE_NAME
+
+
+def slot_b(folder):
+    return reader.second_slot_path(slot_a(folder))
+
+
+def read_theatre(folder, r=None):
+    return run((r or reader.StateReader()).read(slot_a(folder))).block["theatre"]
+
+
+def test_slot_kinds():
+    assert reader.slot_kind(slot_text(4)) == ("complete", 4)
+    assert reader.slot_kind(cut(slot_text(4))) == ("cut", 4)
+    assert reader.slot_kind(slot_text(4, keyword_seq=3)) == ("cut", 4)  # keyword of another save
+    assert reader.slot_kind(slot_text(4, keyword_seq=None)) == ("cut", 4)
+    assert reader.slot_kind(text_of(FIXTURES / GOOD)) == ("legacy", None)
+    assert reader.slot_kind(text_of(FIXTURES / GOOD) + "\n-- VEAF-STATE-COMPLETE 2\n") == ("cut", None)
+
+
+@pytest.mark.parametrize("which", [slot_a, slot_b])
+def test_one_whole_slot_is_served(folder, which):
+    which(folder).write_text(slot_text(3, "One"), encoding="utf-8")
+    assert read_theatre(folder) == "One"
+
+
+@pytest.mark.parametrize("which", [slot_a, slot_b])
+def test_a_cut_slot_alone_is_never_served(folder, which):
+    which(folder).write_text(cut(slot_text(3)), encoding="utf-8")
+    with pytest.raises(reader.CampaignError) as e:
+        run(reader.StateReader().read(slot_a(folder)))
+    assert (e.value.status, e.value.reason) == (503, "state_unreadable")
+
+
+@pytest.mark.parametrize("newer", [slot_a, slot_b])
+def test_two_whole_slots_the_newer_wins(folder, newer):
+    older = slot_b if newer is slot_a else slot_a
+    newer(folder).write_text(slot_text(8, "Newer"), encoding="utf-8")
+    older(folder).write_text(slot_text(7, "Older"), encoding="utf-8")
+    assert read_theatre(folder) == "Newer"
+
+
+@pytest.mark.parametrize("newer", [slot_a, slot_b])
+def test_a_cut_newer_slot_and_a_whole_older_one(folder, newer):
+    older = slot_b if newer is slot_a else slot_a
+    newer(folder).write_text(cut(slot_text(9, "Newer")), encoding="utf-8")
+    older(folder).write_text(slot_text(8, "Older"), encoding="utf-8")
+    got = run(reader.StateReader().read(slot_a(folder)))
+    assert got.block["theatre"] == "Older" and not got.from_cache_only
+
+
+def test_a_slot_whose_keyword_names_another_save_is_not_whole(folder):
+    slot_a(folder).write_text(slot_text(9, "Mismatch", keyword_seq=5), encoding="utf-8")
+    slot_b(folder).write_text(slot_text(4, "Whole"), encoding="utf-8")
+    assert read_theatre(folder) == "Whole"
+
+
+def test_a_legacy_file_alone_is_served(folder):
+    slot_a(folder).write_text(text_of(FIXTURES / GOOD), encoding="utf-8")
+    assert read_theatre(folder) == "Syria"
+
+
+def test_a_legacy_file_while_the_first_slot_is_drained(folder):
+    # the first save after the upgrade goes to the second slot; the legacy file is the last whole one
+    slot_a(folder).write_text(text_of(FIXTURES / GOOD), encoding="utf-8")
+    slot_b(folder).write_text(cut(slot_text(1, "Cut")), encoding="utf-8")
+    assert read_theatre(folder) == "Syria"
+    slot_b(folder).write_text(slot_text(1, "Done"), encoding="utf-8")
+    assert read_theatre(folder) == "Done"  # a whole slot is worth more than the legacy file
+
+
+def test_no_whole_slot_serves_the_last_whole_copy_in_memory(folder):
+    r = reader.StateReader()
+    slot_a(folder).write_text(slot_text(1, "First"), encoding="utf-8")
+    assert read_theatre(folder, r) == "First"
+    slot_a(folder).write_text(cut(slot_text(3, "Cut")), encoding="utf-8")  # crash during a drain, no slot b
+    got = run(r.read(slot_a(folder)))
+    assert got.block["theatre"] == "First" and got.from_cache_only
+
+
+def test_slots_are_cached_by_mtime_and_size(folder, monkeypatch):
+    calls = []
+    real = reader.parse_state
+    monkeypatch.setattr(reader, "parse_state", lambda code: calls.append(code[:20]) or real(code))
+    slot_a(folder).write_text(slot_text(1, "A1"), encoding="utf-8")
+    slot_b(folder).write_text(slot_text(2, "B2"), encoding="utf-8")
+    r = reader.StateReader()
+    assert read_theatre(folder, r) == "B2"
+    parsed = len(calls)
+    assert read_theatre(folder, r) == "B2" and len(calls) == parsed  # neither moved: nothing parsed
+    slot_a(folder).write_text(cut(slot_text(3, "A3")), encoding="utf-8")  # a drain into the older slot
+    assert read_theatre(folder, r) == "B2" and len(calls) == parsed  # a cut slot is never parsed
+    slot_a(folder).write_text(slot_text(3, "A3"), encoding="utf-8")
+    assert read_theatre(folder, r) == "A3" and len(calls) == parsed + 1  # only the slot that moved
+
+
+def test_find_campaigns_sees_the_second_slot_only(saves):
+    folder = saves / "SlotB"
+    folder.mkdir()
+    reader.second_slot_path(folder / reader.STATE_FILE_NAME).write_text(slot_text(1), encoding="utf-8")
+    assert "srv@SlotB" in [c.key for c in reader.find_campaigns([reader.InstanceSource("srv", saves)])]
+
+
 # -------------------------------------------------------------------------------- envelope
 
 

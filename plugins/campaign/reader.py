@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 CAMPAIGN_SEPARATOR = "@"
 STATE_FILE_NAME = "persistent.state"
+#: the save is written in turn to the state file and to this second slot (``persistent.state.b``)
+SECOND_SLOT_SUFFIX = ".b"
 SITAC_MARKER = '["sitac"]='
 
 #: Lua tables that are objects even when empty (everything else empty is a list).
@@ -74,8 +76,46 @@ def split_campaign_key(key: str) -> tuple[str, str] | None:
 
 
 def temporary_path(state_path: Path) -> Path:
-    """The complete copy the campaign writes before the state file itself (``persistent.state.tmp``)."""
+    """The complete copy the campaign writes before the state file itself (``persistent.state.tmp``).
+
+    Written by the campaign builds of before the two slots only; still read for a legacy file cut short.
+    """
     return state_path.with_name(state_path.name + ".tmp")
+
+
+def second_slot_path(state_path: Path) -> Path:
+    """The second slot of the save (``persistent.state.b``); the state file itself is the first."""
+    return state_path.with_name(state_path.name + SECOND_SLOT_SUFFIX)
+
+
+def state_files(state_path: Path) -> tuple[Path, Path, Path]:
+    """Every file a campaign's state may be read from: the two slots, then the legacy temporary."""
+    return state_path, second_slot_path(state_path), temporary_path(state_path)
+
+
+# ------------------------------------------------------------------------------- slot kinds
+
+#: ``return {["seq"]=<n>`` opens a slot: the writer puts ``seq`` first in the table.
+_SLOT_HEADER = re.compile(r'\Areturn\s*\{\s*\[\s*"seq"\s*\]\s*=\s*(\d+)')
+#: ``-- VEAF-STATE-COMPLETE <n>`` is the last line of a whole slot (a Lua comment: the file stays loadable).
+_SLOT_KEYWORD = re.compile(r"\n-- VEAF-STATE-COMPLETE (\d+)\s*\Z")
+
+
+def slot_kind(text: str) -> tuple[str, int | None]:
+    """What a save file is, from its text alone, and its header's ``seq``.
+
+    ``complete``: a slot whose last line is the keyword of its own ``seq``.  ``legacy``: a file of the builds
+    before the slots, with neither ``seq`` nor keyword.  ``cut``: anything else (a slot being written, or
+    cut short by a crash), never served.
+    """
+    header = _SLOT_HEADER.match(text)
+    keyword = _SLOT_KEYWORD.search(text)
+    seq = int(header.group(1)) if header else None
+    if header is None and keyword is None:
+        return "legacy", None
+    if header is not None and keyword is not None and int(keyword.group(1)) == seq:
+        return "complete", seq
+    return "cut", seq
 
 
 # ----------------------------------------------------------------------------------- discovery
@@ -118,7 +158,7 @@ class Campaign:
 
 def find_campaigns(instances: Iterable[InstanceSource], *, only_instances: Iterable[str] | None = None,
                    folders_exclude: str | None = None) -> list[Campaign]:
-    """The campaigns whose state file (or its temporary) carries a ``sitac`` block, sorted by key."""
+    """The campaigns whose state file (either slot, or the temporary) carries a ``sitac`` block, sorted by key."""
     allowed = set(only_instances) if only_instances else None
     exclude = re.compile(folders_exclude) if folders_exclude else None
     found: list[Campaign] = []
@@ -136,8 +176,8 @@ def find_campaigns(instances: Iterable[InstanceSource], *, only_instances: Itera
             if exclude is not None and exclude.search(folder.name):
                 continue
             state = folder / STATE_FILE_NAME
-            # the temporary too: the file itself is missing or half-written for a moment at every save
-            if has_sitac_block(state) or has_sitac_block(temporary_path(state)):
+            # the other files too: a slot is half-written for a moment at every save
+            if any(has_sitac_block(path) for path in state_files(state)):
                 found.append(Campaign(campaign_key(instance.name, folder.name), instance.name, folder.name, state))
     return sorted(found, key=lambda c: c.key)
 
@@ -376,21 +416,34 @@ class StateRead:
 
 
 @dataclass
-class _Entry:
-    source: Path
+class _Slot:
+    """What one save file held at ``(mtime_ns, size)``: its kind, and its block when it is whole and parses."""
     mtime_ns: int
     size: int
+    mtime: float
+    kind: str
+    seq: int | None
+    block: dict[str, Any] | None = None
+    error: CampaignError | None = None
+
+
+@dataclass
+class _Whole:
+    """The last whole block served for a campaign, with the time of its file."""
     block: dict[str, Any]
+    mtime: float
 
 
 @dataclass
 class StateReader:
-    """Reads state files, re-parsing only when ``(mtime_ns, size)`` changed.
+    """Reads a campaign's save from its two slots, re-reading a file only when its ``(mtime_ns, size)`` changed.
 
-    One lock per state path: ten simultaneous requests parse once.  Only the converted ``sitac`` block
-    is kept.
+    The newest ``complete`` slot is served; with none, a ``legacy`` file (``persistent.state``, then its
+    temporary); with none either, the last whole block kept in memory.  A slot cut short is never parsed nor
+    served.  One lock per campaign: ten simultaneous requests read once.  Only converted ``sitac`` blocks are kept.
     """
-    _entries: dict[Path, _Entry] = field(default_factory=dict)
+    _slots: dict[Path, _Slot] = field(default_factory=dict)
+    _whole: dict[Path, _Whole] = field(default_factory=dict)
     _locks: dict[Path, asyncio.Lock] = field(default_factory=dict)
 
     async def read(self, state_path: Path) -> StateRead:
@@ -398,40 +451,68 @@ class StateReader:
         async with lock:
             return await self._read(state_path)
 
-    async def _read(self, state_path: Path) -> StateRead:
-        cached = self._entries.get(state_path)
-        existed = False
-        no_block = False
-        for candidate in (state_path, temporary_path(state_path)):
-            try:
-                stat = candidate.stat()
-            except OSError:
-                continue
-            existed = True
-            if cached and cached.source == candidate and (cached.mtime_ns, cached.size) == (
-                    stat.st_mtime_ns, stat.st_size):
-                return StateRead(cached.block, stat.st_mtime)
-            try:
-                block = await asyncio.to_thread(self._parse_file, candidate)
-            except CampaignError as error:
-                if error.reason == "no_sitac_block":
-                    no_block = True
-                continue
-            except OSError:
-                continue
-            self._entries[state_path] = _Entry(candidate, stat.st_mtime_ns, stat.st_size, block)
-            return StateRead(block, stat.st_mtime)
-        if cached:
-            return StateRead(cached.block, cached.mtime_ns / 1e9, from_cache_only=True)
-        if no_block:
-            raise CampaignError(404, "no_sitac_block", "the campaign state carries no sitac block")
-        if existed:
-            raise CampaignError(503, "state_unreadable", "the campaign state cannot be read")
-        raise CampaignError(503, "state_missing", "the campaign state file is missing")
+    async def _slot(self, path: Path) -> _Slot | None:
+        """The file as it stands, from the cache when it did not move; None when it does not exist."""
+        try:
+            stat = path.stat()
+        except OSError:
+            self._slots.pop(path, None)
+            return None
+        cached = self._slots.get(path)
+        if cached is not None and (cached.mtime_ns, cached.size) == (stat.st_mtime_ns, stat.st_size):
+            return cached
+        try:
+            slot = await asyncio.to_thread(self._load, path, stat.st_mtime_ns, stat.st_size, stat.st_mtime)
+        except OSError:
+            return _Slot(stat.st_mtime_ns, stat.st_size, stat.st_mtime, "cut", None)  # there, but unreadable now
+        self._slots[path] = slot
+        return slot
 
     @staticmethod
-    def _parse_file(path: Path) -> dict[str, Any]:
-        return parse_state(path.read_text(encoding="utf-8"))
+    def _load(path: Path, mtime_ns: int, size: int, mtime: float) -> _Slot:
+        # the stat is taken before the read: a file that grows meanwhile has a new stat at the next read
+        text = path.read_text(encoding="utf-8")
+        kind, seq = slot_kind(text)
+        slot = _Slot(mtime_ns, size, mtime, kind, seq)
+        if kind != "cut":
+            try:
+                slot.block = parse_state(text)
+            except CampaignError as error:
+                slot.error = error
+        return slot
+
+    async def _read(self, state_path: Path) -> StateRead:
+        first, second, temporary = state_files(state_path)
+        slots = [(path, await self._slot(path)) for path in (first, second)]
+        present = [(path, slot) for path, slot in slots if slot is not None]
+        candidates = sorted(((p, s) for p, s in present if s.kind == "complete"), key=lambda ps: ps[1].seq or 0,
+                            reverse=True)
+        if not candidates:
+            first_slot = slots[0][1]
+            if first_slot is not None and first_slot.kind == "legacy":
+                candidates.append((first, first_slot))
+            if first_slot is None or first_slot.seq is None:
+                # not a slot: a legacy file missing or cut short, whose complete temporary was written before it
+                temporary_slot = await self._slot(temporary)
+                if temporary_slot is not None:
+                    present.append((temporary, temporary_slot))
+                    if temporary_slot.kind == "legacy":
+                        candidates.append((temporary, temporary_slot))
+        no_block = False
+        for _, slot in candidates:
+            if slot.block is not None:
+                self._whole[state_path] = _Whole(slot.block, slot.mtime)
+                return StateRead(slot.block, slot.mtime)
+            if slot.error is not None and slot.error.reason == "no_sitac_block":
+                no_block = True
+        whole = self._whole.get(state_path)
+        if whole is not None:
+            return StateRead(whole.block, whole.mtime, from_cache_only=True)
+        if no_block:
+            raise CampaignError(404, "no_sitac_block", "the campaign state carries no sitac block")
+        if present:
+            raise CampaignError(503, "state_unreadable", "the campaign state cannot be read")
+        raise CampaignError(503, "state_missing", "the campaign state file is missing")
 
 
 # ----------------------------------------------------------------------------- the envelope
