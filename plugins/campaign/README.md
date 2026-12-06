@@ -1,7 +1,7 @@
 # Plugin Campaign
 Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk.
 
-A persistent campaign saves itself to `<missions_dir>\Saves\<folder>\persistent.state`, a Lua data literal.
+A persistent campaign saves itself to `<missions_dir>\Saves\<folder>\persistent.state`, a Lua data literal; newer builds write it in turn to two slots, `persistent.state` and `persistent.state.b` (see [How it reads](#how-it-reads)).
 Its `sitac` block holds what a map needs.
 The plugin finds those files on the instances of the node, reads them, and answers two `GET` routes.
 It is generic: it names no community and no mission.
@@ -48,12 +48,12 @@ The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`
 Parameters: `key=<instance>@<folder>`, or `server_name=<server or instance name>&campaign=<folder>`; and `view=public|advanced|full` (default `public`, anything else is a 422).
 
 Answer: `{key, server_name, campaign, theatre, kind, view, updated_at, age_seconds, stale, server_status, sitac}`.
-`sitac` is the block of the requested view (see below); in the `full` view it is the block as the campaign wrote it, with the same keys. A Lua table whose keys are exactly 1..n is a list, any other table is an object; an empty table is `[]`, except under `playerStats`, `sides`, `bullseye` and `capture` (`{}`). Malformed entries (a zone without `name`/`lat`/`lon`, a front segment that is not two points, a territory cell under 3 points) are dropped, not fatal.
+`sitac` is the block of the requested view (see below); in the `full` view it is the block as the campaign wrote it, with the same keys. A Lua table whose keys are all positive integers is a list, in index order, any other table is an object; a list with holes (`{[1]=a, [3]=c}`) stays a list without them, and the bot log says so once per key. An empty table is `[]`, except under `playerStats`, `sides`, `bullseye` and `capture` (`{}`). Malformed entries (a zone without `name`/`lat`/`lon`, a front segment that is not two points, a territory cell under 3 points) are dropped, not fatal.
 
 ### The three views
 The bot cannot know who the website's visitor is: it only authenticates the website.
 **The website is trusted**: it asks for the view it grants its user (visitor: `public`, advanced pilot: `advanced`, game master: `full`), with the restapi key. The plugin has no per-key view level, so the key may ask for any view. The only check: a route configured with the level `none` in `restapi.yaml` answers `public` only (403 for `advanced` and `full`).
-The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`). There is no write route and no action: only read levels exist.
+The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and the `PUBLIC_*_KEYS` / `ADVANCED_*_KEYS` whitelists). There is no write route and no action: only read levels exist.
 
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
@@ -64,12 +64,17 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`). Ther
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **blue only**: `resources`, `stock`, `credits` | same | both sides, whole |
-| `units` | absent | blue units, and red units with `detected: true`; the `detected` tag is dropped (a red unit with no tag counts as undetected) | every unit, tagged |
-| `supply` | absent | the **blue** part only (`supply.blue`), if present | both sides |
+| `units` | absent | blue units, and red units with `detected: true` (a red unit with no tag counts as undetected); per unit `side`, `kind`, `type`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route` (the `detected` tag does not leave) | every unit, whole, tagged |
+| `supply` | absent | the **blue** side only (`supply.blue`), if present: `stock`, `per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
+| supply factory | absent | `zone`, `standing`, `total` | whole |
+| supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
+| supply delivery | absent | `zone`, `source`, `how`, `phase`, `eta`, `cost`, `route` | whole |
 | not in `public` nor `advanced` | `playerStats`, `ejectedPilots`, `missions` and every other key | same | present |
 
-Public and advanced are **whitelists**: a field added to the block later stays private until it is listed.
-`units` (`{side, kind, type, group, lat, lon, mgrs, zone, detected, route}`, `route` only on convoys) and `supply` (per side `{stock, per_hour, factories, routes, deliveries}`) are written by the campaign tooling; they may be absent from older state files, and an absent key never breaks a view.
+Public and advanced are **whitelists**, at every level: a field added to the block, to a unit or to a delivery later stays private until it is listed here and in `reader.py`.
+A `route` (of a unit or a delivery) leaves as its `[lat, lon]` pairs only.
+`units` (`{side, kind, type, group, lat, lon, mgrs, zone, detected, route}`, `route` only on convoys) and `supply` are written by the campaign tooling; they may be absent from older state files, and an absent key never breaks a view.
+`supply` holds, per side (`blue`, `red`): `stock` and `per_hour` (resource points); `factories` `[{zone, standing, total}]`; `routes` `[{zone, source, kind, delay}]`, or `{zone, cut_off: true}` for a zone no source reaches; `deliveries` `[{zone, source, how, phase, eta, cost, route}]`, where `how` is `convoy`, `staged`, `helicopter` or `timer`, `phase` is `waiting_calm`, `waiting_delay`, `staged`, `on_road`, `in_the_air` or `landed`, `delay` and `eta` are seconds, `cost` is the resource points the delivery was paid, and `route` is its path as `[lat, lon]` pairs.
 `sides` is read as `resources` (the current writer) or `stock`, plus `credits`; the red side never leaves in `public` or `advanced`.
 
 ## Errors
@@ -81,14 +86,19 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | Unknown instance, folder, or key; a name with a separator, a drive or `..` | 404 `unknown_campaign` |
 | Folder with a state but no `sitac` block (older campaign build) | 404 `no_sitac_block` |
 | `key` and `server_name`/`campaign` all missing | 422 `missing_parameter` |
-| State file missing (between the remove and the rename of a save) | the `.tmp` is read; else the last good parse with `stale: true`; else 503 `state_missing`, `Retry-After: 5` |
-| State half-written or unreadable | same fallback; else 503 `state_unreadable`, `Retry-After: 5` |
+| No whole save on disk (both slots being written or cut, or a legacy file and its `.tmp` both cut) | the last whole block kept in memory, with `stale: true` |
+| No whole save on disk and none in memory (the bot restarted during a drain) | 503 `state_unreadable`, `Retry-After: 5` (never a cut file) |
+| No state file at all | 503 `state_missing`, `Retry-After: 5` |
 | Server stopped | 200, the last save, `stale: true` (a stopped server is a normal state of a campaign) |
 | File older than `stale_seconds` while the server runs | 200, `stale: true`, `age_seconds` |
 
 ## How it reads
-* Files are found from `node.instances`: `<instance.missions_dir>\Saves\<folder>\persistent.state`. A folder is a campaign when that file, or its `.tmp`, carries the `["sitac"]=` marker.
-* A request stats the file and parses again only when `(mtime_ns, size)` changed. The parse runs in a thread, under one lock per file, so ten simultaneous requests parse once. Only the converted `sitac` block is kept, never the whole file.
+* Files are found from `node.instances`: `<instance.missions_dir>\Saves\<folder>\persistent.state`. A folder is a campaign when that file, its second slot `persistent.state.b`, or its `.tmp`, carries the `["sitac"]=` marker.
+* **Two slots.** The campaign writes its save a batch per tick, in turn into `persistent.state` and `persistent.state.b`, always into the older one. A slot opens with its save number, `return {["seq"]=<seq>,...`, and is **whole** only when its last line is the Lua comment `-- VEAF-STATE-COMPLETE <seq>` with the same number. The reader serves the whole slot with the highest `seq`; a slot being written (or cut by a crash) is never parsed nor served.
+* **Legacy file.** A `persistent.state` with neither `seq` nor keyword (campaign builds before the slots) is served when no slot is whole; if it is missing or cut short, its `.tmp` (the complete copy those builds wrote first) is read instead.
+* **Last whole copy.** With nothing whole on disk, the last whole block read is served, with `stale: true`.
+* A request stats each file and reads and parses one again only when its `(mtime_ns, size)` changed. The parse runs in a thread, under one lock per campaign, so ten simultaneous requests parse once. Only the converted `sitac` blocks are kept (one per whole file), never the whole file.
+* `updated_at` (list and sitac) is the time of the file served, not of a slot being written.
 * The Lua runs with an empty environment (`load(code, name, "t", {})`): a data literal can call nothing.
 * Only the instances of the local node are searched.
 
