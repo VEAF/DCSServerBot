@@ -10,6 +10,7 @@ tested alone and reused.  Nothing in it names a particular community.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from lupa import LuaRuntime
+
+log = logging.getLogger(__name__)
 
 CAMPAIGN_SEPARATOR = "@"
 STATE_FILE_NAME = "persistent.state"
@@ -142,11 +145,17 @@ def find_campaigns(instances: Iterable[InstanceSource], *, only_instances: Itera
 # -------------------------------------------------------------------------- Lua -> JSON values
 
 
+#: the keys under which a list with holes was already logged: once per key and per process, not at every read
+_sparse_logged: set[str] = set()
+
+
 def lua_to_json(value: Any, key: str | None = None) -> Any:
     """A lupa value as JSON data.
 
-    A table whose keys are exactly 1..n is a list, any other table an object.  An empty table is
-    ``[]``, except under the keys that are always objects.
+    A table whose keys are all positive integers is a list, in the order of its indexes, any other table an
+    object.  A list with holes (``{[1]=a, [3]=c}``, a writer that removed an entry with ``t[i] = nil``) stays a
+    list without the holes, and is logged once per key.  An empty table is ``[]``, except under the keys that
+    are always objects.
     """
     if not hasattr(value, "items"):
         return value
@@ -154,8 +163,13 @@ def lua_to_json(value: Any, key: str | None = None) -> Any:
     if not items:
         return {} if key in ALWAYS_OBJECT_KEYS else []
     keys = [k for k, _ in items]
-    if all(isinstance(k, int) and not isinstance(k, bool) for k in keys) and sorted(keys) == list(
-            range(1, len(keys) + 1)):
+    if all(isinstance(k, int) and not isinstance(k, bool) and k > 0 for k in keys):
+        if max(keys) != len(keys):
+            where = key or "a nested list"
+            if where not in _sparse_logged:
+                _sparse_logged.add(where)
+                log.warning("campaign state: the list under %r has holes (indexes up to %d for %d entries); "
+                            "read in index order without them", where, max(keys), len(keys))
         return [lua_to_json(v) for _, v in sorted(items, key=lambda kv: kv[0])]
     return {str(k): lua_to_json(v, str(k)) for k, v in items}
 

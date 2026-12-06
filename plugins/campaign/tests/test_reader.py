@@ -97,7 +97,8 @@ class FakeTable:
 def test_lua_to_json_list_object_and_empty():
     assert reader.lua_to_json(FakeTable({1: "a", 2: "b"})) == ["a", "b"]
     assert reader.lua_to_json(FakeTable({2: "b", 1: "a"})) == ["a", "b"]
-    assert reader.lua_to_json(FakeTable({1: "a", 3: "c"})) == {"1": "a", "3": "c"}  # not 1..n: an object
+    assert reader.lua_to_json(FakeTable({3: "c", 1: "a"})) == ["a", "c"]  # a list with holes: by index
+    assert reader.lua_to_json(FakeTable({0: "a", 1: "b"})) == {"0": "a", "1": "b"}  # not positive: an object
     assert reader.lua_to_json(FakeTable({"x": 1, 1: 2})) == {"x": 1, "1": 2}
     assert reader.lua_to_json(FakeTable({})) == []
     for key in ("playerStats", "sides", "bullseye", "capture"):
@@ -105,6 +106,20 @@ def test_lua_to_json_list_object_and_empty():
         assert reader.lua_to_json(FakeTable({key: FakeTable({})})) == {key: {}}
     assert reader.lua_to_json(FakeTable({"zones": FakeTable({})})) == {"zones": []}
     assert reader.lua_to_json(1.5) == 1.5 and reader.lua_to_json("s") == "s"
+
+
+def test_a_sparse_list_stays_a_list_and_is_logged_once(caplog):
+    reader._sparse_logged.clear()
+    code = ('return {["sitac"]={["units"]={[1]={["side"]="blue",["group"]="a"},[3]={["side"]="blue",["group"]="c"}},'
+            '["zones"]={[2]={["name"]="Z",["lat"]=1,["lon"]=2}}}}')
+    with caplog.at_level("WARNING"):
+        block = reader.parse_state(code)
+        reader.parse_state(code)
+    assert [u["group"] for u in block["units"]] == ["a", "c"]
+    assert [u["group"] for u in reader.advanced_view(block)["units"]] == ["a", "c"]
+    assert [z["name"] for z in block["zones"]] == ["Z"]
+    logged = sorted(r.getMessage() for r in caplog.records if "holes" in r.getMessage())
+    assert len(logged) == 2 and "units" in logged[0] and "zones" in logged[1]  # once per key, not per read
 
 
 def test_parse_state_real_fixture():
