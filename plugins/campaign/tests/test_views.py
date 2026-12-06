@@ -53,10 +53,17 @@ def new_block():
     block["sides"]["blue"]["stock"] = 111
     block["supply"] = {
         "blue": {"stock": 111, "per_hour": 5, "factories": [{"zone": "Minakh", "standing": 2, "total": 3}],
-                 "routes": [{"zone": "Minakh", "source": "Incirlik", "kind": "road", "delay": 600}],
-                 "deliveries": [{"zone": "Minakh", "source": "Incirlik", "how": "convoy", "phase": "route",
-                                 "eta": 300, "points": 40}]},
-        "red": {"stock": 7654321, "per_hour": 9, "factories": [], "routes": [], "deliveries": []},
+                 "routes": [{"zone": "Minakh", "source": "Incirlik", "kind": "factory", "delay": 600},
+                            {"zone": "Tal Rifaat", "cut_off": True}],
+                 "deliveries": [{"zone": "Minakh", "source": "Incirlik", "how": "convoy", "phase": "on_road",
+                                 "eta": 300, "cost": 40, "route": [[36.9, 35.4], [36.5, 36.9]]},
+                                {"zone": "Tal Rifaat", "source": "Minakh", "how": "helicopter",
+                                 "phase": "in_the_air", "eta": 120, "cost": 25,
+                                 "route": [[36.5, 36.9], [36.45, 36.93]]}]},
+        "red": {"stock": 7654321, "per_hour": 9, "factories": [{"zone": "Kafr Naya", "standing": 2, "total": 3}],
+                "routes": [{"zone": "Aleppo", "source": "Kafr Naya", "kind": "factory", "delay": 900}],
+                "deliveries": [{"zone": "Aleppo", "source": "Kafr Naya", "how": "staged", "phase": "staged",
+                                "eta": 60, "cost": 30, "route": [[36.37, 36.84]]}]},
     }
     return block
 
@@ -96,9 +103,42 @@ def test_advanced_drops_undetected_red_units_and_the_tag():
 
 def test_advanced_has_the_blue_supply_only():
     out = reader.advanced_view(new_block())
-    assert set(out["supply"]) == {"blue"} and out["supply"]["blue"]["stock"] == 111
+    assert set(out["supply"]) == {"blue"} and out["supply"]["blue"] == new_block()["supply"]["blue"]
     assert out["sides"] == reader.public_view(new_block())["sides"]
-    assert "7654321" not in str(out)
+    assert "7654321" not in str(out) and "Aleppo" not in str(out["supply"])  # no red delivery, route or factory
+
+
+def test_advanced_supply_keeps_cut_off_routes_and_every_kind_of_delivery():
+    blue = reader.advanced_view(new_block())["supply"]["blue"]
+    assert blue["routes"][1] == {"zone": "Tal Rifaat", "cut_off": True}
+    assert [d["how"] for d in blue["deliveries"]] == ["convoy", "helicopter"]
+    assert blue["deliveries"][0]["cost"] == 40 and "points" not in str(blue)
+    assert blue["deliveries"][1]["route"] == [[36.5, 36.9], [36.45, 36.93]]
+
+
+def test_advanced_is_a_whitelist_for_units_and_supply():
+    # keys VMCT may add later, at every level of units and supply: none leaves the advanced view
+    block = new_block()
+    block["units"][0]["newSecret"] = 1
+    block["units"][1]["health"] = 0.3
+    block["supply"]["newSecret"] = 1
+    block["supply"]["blue"]["newSecret"] = 1
+    block["supply"]["blue"]["factories"][0]["newSecret"] = 1
+    block["supply"]["blue"]["routes"][0]["newSecret"] = 1
+    block["supply"]["blue"]["deliveries"][0]["newSecret"] = 1
+    block["supply"]["blue"]["deliveries"][0]["route"].append({"newSecret": 1})
+    out = reader.advanced_view(block)
+    assert "newSecret" not in str(out) and "health" not in str(out)
+    assert out["supply"]["blue"]["deliveries"][0]["route"] == [[36.9, 35.4], [36.5, 36.9]]
+    assert set(out["units"][0]) == {"side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route"}
+    full = reader.view_of(block, "full")
+    assert full["units"][0]["newSecret"] == 1 and full["supply"]["blue"]["deliveries"][0]["newSecret"] == 1
+
+
+def test_supply_never_leaves_the_public_view():
+    block = new_block()
+    assert "supply" not in reader.public_view(block)
+    assert "Incirlik" not in str(reader.public_view(block))
 
 
 def test_advanced_is_public_plus_units_and_supply():
@@ -114,6 +154,7 @@ def test_full_is_the_whole_block():
     assert out == block
     assert len(out["units"]) == 4 and out["units"][2]["detected"] is False
     assert out["sides"]["red"]["stock"] == 7654321 and out["supply"]["red"]["stock"] == 7654321
+    assert out["supply"]["red"]["deliveries"][0]["how"] == "staged"
 
 
 def test_unknown_view_is_never_more_than_public():
@@ -200,6 +241,7 @@ def test_route_advanced(client):
     assert groups(body["sitac"]["units"]) == ["blue assault 1", "red seen"]
     assert "red hidden" not in str(body) and "detected" not in str(body["sitac"]["units"])
     assert set(body["sitac"]["supply"]) == {"blue"}
+    assert body["sitac"]["supply"]["blue"]["routes"][1] == {"zone": "Tal Rifaat", "cut_off": True}
     assert "red" not in body["sitac"]["sides"] and "7654321" not in str(body["sitac"])
 
 
@@ -208,6 +250,7 @@ def test_route_full(client):
     assert len(body["units"]) == 4 and groups(body["units"])[2] == "red hidden"
     assert body["units"][2]["detected"] is False
     assert body["sides"]["red"]["stock"] == 7654321 and body["supply"]["red"]["stock"] == 7654321
+    assert body["supply"]["red"]["deliveries"][0]["route"] == [[36.37, 36.84]]
 
 
 def test_route_old_state_has_no_units_in_any_view(client):

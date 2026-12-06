@@ -285,29 +285,59 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: The keys the advanced view lets through, per unit and per part of a side's supply (whitelists, as in public).
+#: ``detected`` is not listed: the tag decides what leaves and never leaves itself.
+ADVANCED_UNIT_KEYS = ("side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route")
+ADVANCED_SUPPLY_KEYS = ("stock", "per_hour")
+ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
+ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
+ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
+
+
+def _path(value: Any) -> list[Any]:
+    """A ``route`` as ``[lat, lon]`` pairs; anything else in it is dropped."""
+    return [p for p in value if _is_point(p)] if isinstance(value, list) else []
+
+
+def _pick_with_path(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    out = _pick_all(items, keys)
+    for item in out:
+        if "route" in item:
+            item["route"] = _path(item["route"])
+    return out
+
+
 def _advanced_units(units: Any) -> list[dict[str, Any]]:
     """The units an advanced pilot knows: blue ones, and red ones that are detected; the tag is dropped.
 
     A red unit with no ``detected`` tag is treated as not detected (the safe reading).
     """
-    out = []
-    for unit in units if isinstance(units, list) else []:
-        if not isinstance(unit, dict):
-            continue
-        if unit.get("side") != PUBLIC_SIDE and unit.get("detected") is not True:
-            continue
-        out.append({k: v for k, v in unit.items() if k != "detected"})
+    known = [u for u in units if isinstance(u, dict) and (u.get("side") == PUBLIC_SIDE or u.get("detected") is True)] \
+        if isinstance(units, list) else []
+    return _pick_with_path(known, ADVANCED_UNIT_KEYS)
+
+
+def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
+    """One side's supply as the advanced view shows it: listed keys only, at every level."""
+    out: dict[str, Any] = {k: side[k] for k in ADVANCED_SUPPLY_KEYS if k in side}
+    for key, keys in (("factories", ADVANCED_FACTORY_KEYS), ("routes", ADVANCED_SUPPLY_ROUTE_KEYS),
+                      ("deliveries", ADVANCED_DELIVERY_KEYS)):
+        if key in side:
+            out[key] = _pick_with_path(side[key], keys)
     return out
 
 
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The public view, plus the detected units and the blue part of the supply (both optional)."""
+    """The public view, plus the detected units and the blue part of the supply (both optional).
+
+    A whitelist like the public view: a key VMCT adds later to a unit or to the supply stays out until listed.
+    """
     out = public_view(block)
     if "units" in block:
         out["units"] = _advanced_units(block["units"])
     supply = block.get("supply")
     if isinstance(supply, dict) and isinstance(supply.get(PUBLIC_SIDE), dict):
-        out["supply"] = {PUBLIC_SIDE: supply[PUBLIC_SIDE]}
+        out["supply"] = {PUBLIC_SIDE: _advanced_supply(supply[PUBLIC_SIDE])}
     return out
 
 
