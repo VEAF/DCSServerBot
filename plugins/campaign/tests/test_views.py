@@ -1,0 +1,344 @@
+"""The three views (public, advanced, full), against a block written with the keys of the newer writer.
+
+The block is made from the documented shapes (``units``, zone ``mgrs``, ``supply``); the older fixtures
+(no such key) check that an absent key breaks no view.
+"""
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+pytest.importorskip("lupa")
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from plugins.campaign import reader  # noqa: E402
+from plugins.campaign.service import CampaignService, InstanceInfo, make_router  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "Saves"
+GOOD = "Bouclier de l_Oronte"
+KEY = "test-key"
+HEAD = {"X-API-Key": KEY}
+
+
+def unit(side, kind, type_, group, lat, lon, zone, detected, route=None):
+    out = {"side": side, "kind": kind, "type": type_, "group": group, "lat": lat, "lon": lon,
+           "mgrs": "37SBV1234", "zone": zone, "detected": detected}
+    if route:
+        out["route"] = route
+    return out
+
+
+def new_block():
+    block = reader.parse_state((FIXTURES / GOOD / reader.STATE_FILE_NAME).read_text(encoding="utf-8"))
+    for zone in block["zones"]:
+        zone["mgrs"] = "37SBV0000"
+    block["units"] = [
+        unit("blue", "ground", "M-1 Abrams", "blue assault 1", 36.5, 36.9, "Minakh", True,
+             route=[[36.5, 36.9], [36.45, 36.93]]),
+        unit("red", "ground", "T-72B", "red seen", 36.3, 36.9, "Kafr Naya", True),
+        unit("red", "sam", "S-300", "red hidden", 36.2, 37.0, "Aleppo", False),
+        unit("red", "ground", "T-90", "red untagged", 36.2, 37.0, "Aleppo", None),
+    ]
+    del block["units"][3]["detected"]
+    block["sides"]["red"]["stock"] = 7654321
+    block["sides"]["blue"]["stock"] = 111
+    block["supply"] = {
+        "blue": {"stock": 111, "per_hour": 5, "factories": [{"zone": "Minakh", "standing": 2, "total": 3}],
+                 "routes": [{"zone": "Minakh", "source": "Incirlik", "kind": "factory", "delay": 600},
+                            {"zone": "Tal Rifaat", "cut_off": True}],
+                 "deliveries": [{"zone": "Minakh", "source": "Incirlik", "how": "convoy", "phase": "on_road",
+                                 "eta": 300, "cost": 40, "route": [[36.9, 35.4], [36.5, 36.9]]},
+                                {"zone": "Tal Rifaat", "source": "Minakh", "how": "helicopter",
+                                 "phase": "in_the_air", "eta": 120, "cost": 25,
+                                 "route": [[36.5, 36.9], [36.45, 36.93]]}]},
+        "red": {"stock": 7654321, "per_hour": 9, "factories": [{"zone": "Kafr Naya", "standing": 2, "total": 3}],
+                "routes": [{"zone": "Aleppo", "source": "Kafr Naya", "kind": "factory", "delay": 900}],
+                "deliveries": [{"zone": "Aleppo", "source": "Kafr Naya", "how": "staged", "phase": "staged",
+                                "eta": 60, "cost": 30, "route": [[36.37, 36.84]]}]},
+    }
+    return block
+
+
+def groups(units):
+    return [u["group"] for u in units]
+
+
+# ----------------------------------------------------------------------------------- reader
+
+
+def test_public_has_the_old_sitac_and_no_more():
+    out = reader.public_view(new_block())
+    for key in ("zones", "connections", "front", "territory", "convoys", "players", "support", "sides"):
+        assert key in out
+    assert out["zones"][0]["mgrs"] == "37SBV0000"
+    assert out["convoys"] == [{"from": "Minakh", "side": "blue", "to": "Tal Rifaat", "units": 3}]
+    assert out["players"][0]["playerName"] == "Zip"
+    assert [s["name"] for s in out["support"]] == ["Arco", "Overlord", "Texaco"]
+    for absent in ("units", "supply", "playerStats", "ejectedPilots", "missions"):
+        assert absent not in out
+
+
+def test_public_has_the_blue_stock_only():
+    out = reader.public_view(new_block())
+    assert out["sides"] == {"blue": {"resources": 600, "credits": 1915, "stock": 111}}
+    assert "7654321" not in str(out) and "250" not in str(out["sides"])
+
+
+def test_advanced_drops_undetected_red_units_and_the_tag():
+    out = reader.advanced_view(new_block())
+    assert groups(out["units"]) == ["blue assault 1", "red seen"]  # untagged red counts as undetected
+    assert all("detected" not in u for u in out["units"])
+    assert out["units"][0]["route"] == [[36.5, 36.9], [36.45, 36.93]]
+    assert "red hidden" not in str(out)
+
+
+def test_advanced_has_the_blue_supply_only():
+    out = reader.advanced_view(new_block())
+    assert set(out["supply"]) == {"blue"} and out["supply"]["blue"] == new_block()["supply"]["blue"]
+    assert out["sides"] == reader.public_view(new_block())["sides"]
+    assert "7654321" not in str(out) and "Aleppo" not in str(out["supply"])  # no red delivery, route or factory
+
+
+def test_advanced_supply_keeps_cut_off_routes_and_every_kind_of_delivery():
+    blue = reader.advanced_view(new_block())["supply"]["blue"]
+    assert blue["routes"][1] == {"zone": "Tal Rifaat", "cut_off": True}
+    assert [d["how"] for d in blue["deliveries"]] == ["convoy", "helicopter"]
+    assert blue["deliveries"][0]["cost"] == 40 and "points" not in str(blue)
+    assert blue["deliveries"][1]["route"] == [[36.5, 36.9], [36.45, 36.93]]
+
+
+def test_advanced_is_a_whitelist_for_units_and_supply():
+    # keys VMCT may add later, at every level of units and supply: none leaves the advanced view
+    block = new_block()
+    block["units"][0]["newSecret"] = 1
+    block["units"][1]["health"] = 0.3
+    block["supply"]["newSecret"] = 1
+    block["supply"]["blue"]["newSecret"] = 1
+    block["supply"]["blue"]["factories"][0]["newSecret"] = 1
+    block["supply"]["blue"]["routes"][0]["newSecret"] = 1
+    block["supply"]["blue"]["deliveries"][0]["newSecret"] = 1
+    block["supply"]["blue"]["deliveries"][0]["route"].append({"newSecret": 1})
+    out = reader.advanced_view(block)
+    assert "newSecret" not in str(out) and "health" not in str(out)
+    assert out["supply"]["blue"]["deliveries"][0]["route"] == [[36.9, 35.4], [36.5, 36.9]]
+    assert set(out["units"][0]) == {"side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route"}
+    full = reader.view_of(block, "full")
+    assert full["units"][0]["newSecret"] == 1 and full["supply"]["blue"]["deliveries"][0]["newSecret"] == 1
+
+
+def test_supply_never_leaves_the_public_view():
+    block = new_block()
+    assert "supply" not in reader.public_view(block)
+    assert "Incirlik" not in str(reader.public_view(block))
+
+
+def test_advanced_is_public_plus_units_and_supply():
+    block = new_block()
+    out = reader.advanced_view(block)
+    public = reader.public_view(block)
+    assert {k: v for k, v in out.items() if k not in ("units", "supply")} == public
+
+
+def test_full_is_the_whole_block():
+    block = new_block()
+    out = reader.view_of(block, "full")
+    assert out == block
+    assert len(out["units"]) == 4 and out["units"][2]["detected"] is False
+    assert out["sides"]["red"]["stock"] == 7654321 and out["supply"]["red"]["stock"] == 7654321
+    assert out["supply"]["red"]["deliveries"][0]["how"] == "staged"
+
+
+def red_campaign():
+    """The same block, for a campaign whose players fly red: the players' side is red, the enemy blue."""
+    block = new_block()
+    block["player_side"] = "red"
+    block["sides"]["red"]["credits"] = 77
+    block["units"] = [
+        unit("red", "ground", "T-72B", "red own", 36.3, 36.9, "Kafr Naya", True),
+        unit("red", "ground", "T-90", "red own untagged", 36.2, 37.0, "Aleppo", None),
+        unit("blue", "ground", "M-1 Abrams", "blue seen", 36.5, 36.9, "Minakh", True),
+        unit("blue", "sam", "Patriot", "blue hidden", 36.5, 36.9, "Minakh", False),
+        unit("blue", "ground", "M-2 Bradley", "blue untagged", 36.5, 36.9, "Minakh", None),
+    ]
+    for u in block["units"]:
+        if u["detected"] is None:
+            del u["detected"]
+    return block
+
+
+def test_red_campaign_public_serves_the_red_side_only():
+    out = reader.public_view(red_campaign())
+    assert out["player_side"] == "red"
+    assert set(out["sides"]) == {"red"} and out["sides"]["red"]["stock"] == 7654321
+    assert out["sides"]["red"]["credits"] == 77
+    assert "1915" not in str(out["sides"]) and "supply" not in out and "units" not in out
+
+
+def test_red_campaign_advanced_serves_red_units_detected_blue_and_red_supply():
+    out = reader.advanced_view(red_campaign())
+    assert out["player_side"] == "red"
+    # the players' side passes whatever its tag; the other side only when detected is True
+    assert groups(out["units"]) == ["red own", "red own untagged", "blue seen"]
+    assert set(out["supply"]) == {"red"} and out["supply"]["red"]["stock"] == 7654321
+    assert "Incirlik" not in str(out) and set(out["sides"]) == {"red"}
+
+
+def test_red_campaign_full_serves_both():
+    block = red_campaign()
+    out = reader.view_of(block, "full")
+    assert out == block and set(out["supply"]) == {"blue", "red"} and len(out["units"]) == 5
+
+
+@pytest.mark.parametrize("value", [None, "neutral", "RED", 1, ["red"]])
+def test_absent_or_unknown_player_side_is_blue(value):
+    block = new_block()
+    if value is not None:
+        block["player_side"] = value
+    for view in ("public", "advanced"):
+        out = reader.view_of(block, view)
+        assert out["player_side"] == "blue" and set(out["sides"]) == {"blue"}
+    assert set(reader.advanced_view(block)["supply"]) == {"blue"}
+    assert groups(reader.advanced_view(block)["units"]) == ["blue assault 1", "red seen"]
+
+
+def test_unknown_view_is_never_more_than_public():
+    assert reader.view_of(new_block(), "secret") == reader.public_view(new_block())
+
+
+def test_absent_keys_break_no_view():
+    old = reader.parse_state((FIXTURES / GOOD / reader.STATE_FILE_NAME).read_text(encoding="utf-8"))
+    for view in reader.VIEWS:
+        out = reader.view_of(old, view)
+        assert "units" not in out and "supply" not in out
+    assert reader.advanced_view({}) == {"player_side": "blue"}
+    # malformed values are ignored, not fatal
+    odd = {"units": "x", "supply": [1], "sides": [], "players": {}, "convoys": [1], "zones": "z"}
+    assert reader.advanced_view(odd) == {"player_side": "blue", "zones": [], "convoys": [], "players": [],
+                                         "sides": {}, "units": []}
+    assert reader.advanced_view({"units": [1, {"side": "blue"}], "supply": {"red": {}}}) == {
+        "player_side": "blue", "units": [{"side": "blue"}]}
+
+
+def test_public_whitelist_holds_for_new_fields_in_nested_entries():
+    block = new_block()
+    block["players"][0]["secret"] = 1
+    block["convoys"][0]["route"] = [[1, 2]]
+    block["support"][0]["secret"] = 1
+    block["sides"]["blue"]["secret"] = 1
+    block["zones"][0]["secret"] = 1
+    text = str(reader.public_view(block))
+    assert "secret" not in text and "route" not in text
+
+
+# ------------------------------------------------------------------------------------ routes
+
+
+def lua(value):
+    if isinstance(value, dict):
+        return "{" + ",".join(f"[{json.dumps(k)}]={lua(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "{" + ",".join(lua(v) for v in value) + "}"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return repr(value)
+
+
+class FakeVerifier:
+    def legacy_dependency(self, *, path):
+        async def auth(request: Request):
+            if request.headers.get("X-API-Key") != KEY:
+                raise HTTPException(status_code=403, detail="Forbidden")
+        return auth
+
+
+@pytest.fixture
+def client(tmp_path):
+    saves = tmp_path / "inst1" / "Missions" / "Saves"
+    shutil.copytree(FIXTURES, saves)
+    (saves / GOOD / reader.STATE_FILE_NAME).write_text("return {[\"sitac\"]=" + lua(new_block()) + "}",
+                                                       encoding="utf-8")
+    infos = lambda: [InstanceInfo("inst1", str(tmp_path / "inst1" / "Missions"), "S1", "Running")]  # noqa: E731
+    app = FastAPI()
+    app.include_router(make_router(CampaignService(infos, lambda: {}), FakeVerifier(), "/serverapi"))
+    return TestClient(app)
+
+
+def sitac(client, view=None, key=f"inst1@{GOOD}"):
+    params = {"key": key, **({"view": view} if view else {})}
+    r = client.get("/serverapi/campaign/sitac", params=params, headers=HEAD)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_route_public_is_the_default_and_has_no_units_nor_red_stock(client):
+    body = sitac(client)
+    assert body["view"] == "public"
+    assert "units" not in body["sitac"] and "supply" not in body["sitac"]
+    assert "red" not in body["sitac"]["sides"] and "7654321" not in str(body["sitac"])
+    assert body["sitac"]["zones"][0]["mgrs"] == "37SBV0000"
+
+
+def test_route_advanced(client):
+    body = sitac(client, "advanced")
+    assert body["view"] == "advanced"
+    assert groups(body["sitac"]["units"]) == ["blue assault 1", "red seen"]
+    assert "red hidden" not in str(body) and "detected" not in str(body["sitac"]["units"])
+    assert set(body["sitac"]["supply"]) == {"blue"}
+    assert body["sitac"]["supply"]["blue"]["routes"][1] == {"zone": "Tal Rifaat", "cut_off": True}
+    assert "red" not in body["sitac"]["sides"] and "7654321" not in str(body["sitac"])
+
+
+def test_route_full(client):
+    body = sitac(client, "full")["sitac"]
+    assert len(body["units"]) == 4 and groups(body["units"])[2] == "red hidden"
+    assert body["units"][2]["detected"] is False
+    assert body["sides"]["red"]["stock"] == 7654321 and body["supply"]["red"]["stock"] == 7654321
+    assert body["supply"]["red"]["deliveries"][0]["route"] == [[36.37, 36.84]]
+
+
+def test_route_red_campaign(client, tmp_path):
+    state = tmp_path / "inst1" / "Missions" / "Saves" / GOOD / reader.STATE_FILE_NAME
+    state.write_text("return {[\"sitac\"]=" + lua(red_campaign()) + "}", encoding="utf-8")
+    public = sitac(client)["sitac"]
+    assert public["player_side"] == "red" and set(public["sides"]) == {"red"}
+    advanced = sitac(client, "advanced")["sitac"]
+    assert groups(advanced["units"]) == ["red own", "red own untagged", "blue seen"]
+    assert set(advanced["supply"]) == {"red"} and "blue hidden" not in str(advanced)
+
+
+def test_route_old_state_has_no_units_in_any_view(client):
+    # the older fixture carries none of the new keys
+    for view in reader.VIEWS:
+        r = client.get("/serverapi/campaign/sitac", params={"key": f"inst1@{GOOD}", "view": view}, headers=HEAD)
+        assert r.status_code == 200
+
+
+@pytest.mark.parametrize("view", ["admin", "Advanced", "advanced,full"])
+def test_route_unknown_view_is_422(client, view):
+    r = client.get("/serverapi/campaign/sitac", params={"key": f"inst1@{GOOD}", "view": view}, headers=HEAD)
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("view,status", [("public", 200), ("advanced", 403), ("full", 403)])
+def test_route_without_credential_gets_public_only(tmp_path, view, status):
+    api_auth = pytest.importorskip("services.webservice.api_auth")
+    saves = tmp_path / "inst1" / "Missions" / "Saves"
+    shutil.copytree(FIXTURES, saves)
+    config = {"auth": {"api_key": KEY}, "endpoints": {"campaign/sitac": {"security": {"remote": "none"}}}}
+    verifier = api_auth.ApiVerifier(api_auth.ApiAuthPolicy.from_plugin_config(config))
+    infos = lambda: [InstanceInfo("inst1", str(tmp_path / "inst1" / "Missions"), "S1", "Running")]  # noqa: E731
+    app = FastAPI()
+    app.include_router(make_router(CampaignService(infos, lambda: {}), verifier, "/serverapi"))
+    r = TestClient(app).get("/serverapi/campaign/sitac", params={"key": f"inst1@{GOOD}", "view": view})
+    assert r.status_code == status

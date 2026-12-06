@@ -48,9 +48,11 @@ class World:
         self.config = {}
         for name in ("inst1", "inst2"):
             saves = root / name / "Missions" / "Saves"
-            shutil.copytree(FIXTURES, saves)
+            # shutil.copy, not copy2: a fresh mtime, else the state looks older than stale_seconds
+            shutil.copytree(FIXTURES, saves, copy_function=shutil.copy)
         shutil.copytree(root / "inst1" / "Missions" / "Saves" / GOOD,
-                        root / "inst1" / "Missions" / "Saves" / "Bouclier.before-reset-20261118")
+                        root / "inst1" / "Missions" / "Saves" / "Bouclier.before-reset-20261118",
+                        copy_function=shutil.copy)
 
     def instances(self):
         return [
@@ -119,9 +121,10 @@ def test_sitac_public_by_default_and_full(client):
     body = r.json()
     assert body["view"] == "public" and body["server_name"] == "My Server One" and body["kind"] == "veaf"
     assert body["stale"] is False and body["server_status"] == "Running" and body["theatre"] == "Syria"
-    assert "players" not in body["sitac"] and len(body["sitac"]["zones"]) == 5
+    assert "playerStats" not in body["sitac"] and "red" not in body["sitac"]["sides"] and len(body["sitac"]["zones"]) == 5
     full = get_sitac(client, key=f"inst1@{GOOD}", view="full").json()
-    assert full["view"] == "full" and full["sitac"]["players"][0]["playerName"] == "Zip"
+    assert full["view"] == "full" and full["sitac"]["playerStats"]["Zip"]["Points"] == 420
+    assert full["sitac"]["sides"]["red"]["resources"] == 250
     assert full["sitac"]["sides"]["blue"]["credits"] == 1915
 
 
@@ -174,6 +177,31 @@ def test_state_missing_serves_the_temporary(client, world):
     path = world.state()
     path.rename(reader.temporary_path(path))
     assert get_sitac(client, key=f"inst1@{GOOD}").status_code == 200
+
+
+def test_two_slots_serve_the_whole_one_and_list_its_time(client, world):
+    path = world.state()
+    whole = path.read_text(encoding="utf-8")
+    slot = 'return {["seq"]=2,' + whole[len("return {"):].rstrip("\n").replace("Syria", "SlotTwo") \
+        + "\n-- VEAF-STATE-COMPLETE 2\n"
+    reader.second_slot_path(path).write_text(slot, encoding="utf-8")
+    os.utime(reader.second_slot_path(path), (1_700_000_000, 1_700_000_000))
+    # the older slot is being written: header of seq 3, no keyword yet, and the newest file on disk
+    path.write_text('return {["seq"]=3,' + whole[len("return {"):len(whole) // 2], encoding="utf-8")
+    body = get_sitac(client, key=f"inst1@{GOOD}").json()
+    assert body["theatre"] == "SlotTwo" and body["updated_at"] == "2023-11-14T22:13:20Z"
+    row = {r["key"]: r for r in client.get("/serverapi/campaign/list", headers=HEAD).json()}[f"inst1@{GOOD}"]
+    assert row["theatre"] == "SlotTwo" and row["updated_at"] == "2023-11-14T22:13:20Z"
+
+
+def test_a_state_cut_in_the_middle_of_a_character_lists_and_answers_503(client, world):
+    path = world.state()
+    data = path.read_text(encoding="utf-8").replace('"Zip"', '"Zé"').encode("utf-8")
+    path.write_bytes(data[: data.index("é".encode("utf-8")) + 1])
+    r = client.get("/serverapi/campaign/list", headers=HEAD)
+    assert r.status_code == 200 and f"inst1@{GOOD}" in [row["key"] for row in r.json()]
+    r = get_sitac(client, key=f"inst1@{GOOD}")
+    assert r.status_code == 503 and r.json()["reason"] == "state_unreadable"
 
 
 def test_state_unreadable_is_503_then_cache_serves_stale(client, world):
