@@ -43,7 +43,7 @@ The path may come from an F10 marker, so it is hostile data.
 The plugin reads the file only when all of this holds:
 
 - `allowed_dirs` is configured; without it, every `srsPlay` is refused;
-- the path has no `..`;
+- the path has no `..` and is not a network or device path (`\\host\share\…`, `\\?\…`), refused before any disk access;
 - the extension is `.mp3` or `.ogg`;
 - once links are resolved, the file is inside one of `allowed_dirs`;
 - the file is 10 MB at most.
