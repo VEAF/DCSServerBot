@@ -1,0 +1,10 @@
+# config/plugins/srsgateway.yaml
+# Sends the mission's SRS messages (srsSay, srsPlay) to the VEAF SRS gateway.
+# The key does not go here: store it once with the command given in plugins/srsgateway/README.md.
+DEFAULT:
+  url: https://srs-gateway.example.org          # base URL of the gateway
+  allowed_dirs:                                 # srsPlay reads sound files from these folders only
+    - '%USERPROFILE%\Saved Games\sounds'
+  timeout: 10                                   # seconds to wait for the gateway's answer
+# DCS.server1:
+#   srs_port: 5002                              # only if the SRS extension of this instance does not give it

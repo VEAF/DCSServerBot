@@ -1,0 +1,66 @@
+schema;instance_schema:
+  type: map
+  func: is_node
+  nullable: false
+  desc: Applies to one instance only.
+  mapping:
+    regex;(.+):
+      include: 'element_schema'
+
+schema;element_schema:
+  type: map
+  func: is_element
+  nullable: false
+  desc: Applies to every instance.
+  mapping:
+    enabled:
+      type: bool
+      nullable: false
+      desc: Send the mission's SRS messages to the gateway. Default true.
+      example: "true"
+    url:
+      type: str
+      nullable: false
+      range: {min: 1}
+      desc: Base URL of the SRS gateway; /say and /play are added to it.
+      example: "https://srs-gateway.example.org"
+    api_key:
+      type: str
+      nullable: false
+      range: {min: 1}
+      desc: Key sent in the X-API-Key header. Leave it out to read it from the secret store (key srsgateway_api_key).
+      example: "<the gateway key>"
+    allowed_dirs:
+      type: seq
+      nullable: false
+      desc: Folders srsPlay may read a sound file from (MP3, OGG, 10 MB at most); any other file is refused.
+      example: |
+        - 'C:\Users\veaf\Saved Games\sounds'
+      sequence:
+        - type: str
+          nullable: false
+          range: {min: 1}
+    timeout:
+      type: float
+      nullable: false
+      range: {min: 1}
+      desc: Seconds to wait for the gateway's answer before giving up. Default 10.
+      example: "10"
+    srs_port:
+      type: int
+      nullable: false
+      range: {min: 1, max: 65535}
+      desc: Port of the SRS server of this instance, when the SRS extension does not give it.
+      example: "5002"
+
+type: map
+func: check_main_structure
+nullable: false
+mapping:
+  DEFAULT:
+    include: 'element_schema'
+  regex;(.+):
+    type: any
+    func: any_of
+    nullable: false
+    enum: ['element_schema', 'instance_schema']
