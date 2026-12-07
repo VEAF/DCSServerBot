@@ -186,7 +186,7 @@ def test_no_port_drops_the_message(caplog):
 
 # ------------------------------------------------------------------------------------- failures
 
-@pytest.mark.parametrize("status", [400, 401, 404, 413, 503, 500])
+@pytest.mark.parametrize("status", [400, 401, 404, 413, 429, 503, 500])
 def test_gateway_error_is_logged_once_and_not_retried(status, caplog):
     async def body(gateway):
         gateway.status = status
@@ -197,6 +197,17 @@ def test_gateway_error_is_logged_once_and_not_retried(status, caplog):
     assert f"HTTP {status}" in caplog.text
     assert "nope" in caplog.text
     assert KEY not in caplog.text
+
+
+@pytest.mark.parametrize("status, level", [(429, logging.WARNING), (503, logging.ERROR), (401, logging.ERROR)])
+def test_a_full_queue_is_a_warning_other_refusals_are_errors(status, level, caplog):
+    async def body(gateway):
+        gateway.status = status
+        assert await _send(gateway, "say", SAY) is False
+
+    run(body)
+    [record] = [r for r in caplog.records if "refused by the gateway" in r.getMessage()]
+    assert record.levelno == level
 
 
 def test_gateway_too_slow_gives_up(caplog):

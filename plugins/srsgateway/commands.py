@@ -2,6 +2,7 @@ import aiohttp
 import asyncio
 import certifi
 import json
+import logging
 import ssl
 
 from core import Plugin, PluginInstallationError, Server, utils
@@ -142,8 +143,10 @@ class SrsGateway(Plugin[SrsGatewayListener]):
                     answer = await self._detail(response)
                     self.log.debug(f"srsgateway: {server.name}: {kind} accepted: {answer}")
                     return True
-                self.log.error(f"srsgateway: {server.name}: {kind} refused by the gateway, HTTP {response.status}: "
-                               f"{await self._detail(response)}")
+                # 429: the SRS server's queue is full, a burst from the mission rather than a fault
+                level = logging.WARNING if response.status == 429 else logging.ERROR
+                self.log.log(level, f"srsgateway: {server.name}: {kind} refused by the gateway, "
+                                    f"HTTP {response.status}: {await self._detail(response)}")
                 return False
         except asyncio.TimeoutError:
             self.log.error(f"srsgateway: {server.name}: {kind}: no answer from the gateway within {timeout.total}s.")

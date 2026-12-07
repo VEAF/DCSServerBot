@@ -67,6 +67,7 @@ Every error is logged once and the message is dropped; there is no second try.
 | Invalid message (frequency, modulation, coalition, position, missing text) | `WARNING srsgateway: <server>: say refused: …` |
 | File refused (outside the folders, `..`, extension, size, missing) | `WARNING srsgateway: <server>: play refused: …` |
 | Gateway answer other than 202 (400, 401, 404, 413, 503…) | `ERROR … refused by the gateway, HTTP <code>: <detail>` |
+| Gateway answer 429: the SRS server's queue is full | `WARNING … refused by the gateway, HTTP 429: <detail>` |
 | No answer within `timeout` | `ERROR … no answer from the gateway within <n>s.` |
 | Gateway unreachable | `ERROR … gateway unreachable: …` |
 | No `url`, no key, no SRS port | `ERROR … no url configured` / `no api_key configured` / `no SRS port found` |
