@@ -1,0 +1,290 @@
+"""Tests of the live feed (FEAT-CAMPAIGN-SITAC-REALTIME): the lease, the tables kept in memory, the routes.
+
+The mission's side is VEAF-Mission-Creation-Tools' ``veafCampaign`` (``campaignLivePlayers``, ``campaignLiveUnits``,
+``campaignRefresh``); here the tables are handed to ``LiveFeed`` as the listener would.
+"""
+import asyncio
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+pytest.importorskip("lupa")
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from plugins.campaign import live  # noqa: E402
+from plugins.campaign.service import CampaignService, InstanceInfo, make_router  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "Saves"
+GOOD = "Bouclier de l_Oronte"
+KEY = "test-key"
+HEAD = {"X-API-Key": KEY}
+CAMPAIGN = f"inst1@{GOOD}"
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def player(name="Zip"):
+    return {"name": "Viper 1-1", "playerName": name, "coalition": "blue", "unitType": "F-16C_50",
+            "latitude": 36.5, "longitude": 37.0, "altitude": 3000, "heading": 90, "speed": 200}
+
+
+def unit(name):
+    return {"name": name, "side": "red", "kind": "garrison", "type": "T-72B", "group": "G", "lat": 36, "lon": 37,
+            "mgrs": "37S BV 12345 67890", "zone": "Anadan", "detected": True}
+
+
+def batch(number, first, names, last, total=None):
+    return {"pass": number, "first": first, "count": len(names), "total": total or 0, "last": last,
+            "units": [unit(n) for n in names]}
+
+
+# ------------------------------------------------------------------------------ LiveFeed
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def feed(clock):
+    return live.LiveFeed(clock)
+
+
+def test_without_a_lease_nothing_is_served(feed):
+    feed.on_players("inst1", {"players": [player()]})
+    view = feed.view("inst1")
+    assert view["players"] == [] and view["units"] == [] and view["lease_seconds_left"] == 0
+
+
+def test_a_lease_serves_the_last_players_with_their_age(feed, clock):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player("Old")]})
+    clock.now += 1
+    feed.on_players("inst1", {"players": [player()]})
+    clock.now += 0.5
+    view = feed.view("inst1")
+    assert [p["playerName"] for p in view["players"]] == ["Zip"]
+    assert view["players_age_seconds"] == 0.5
+    assert view["lease_seconds_left"] == 58.5
+
+
+def test_the_lease_runs_out(feed, clock):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player()]})
+    clock.now += 60
+    assert feed.view("inst1")["players"] == []
+    feed.open_lease("inst1", 60)  # renewed: what arrived during the last lease is served again
+    assert feed.view("inst1")["players"] != []
+
+
+def test_a_table_older_than_the_lease_is_not_served(feed, clock):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player()]})
+    clock.now += 61
+    feed.open_lease("inst1", 60)
+    assert feed.view("inst1")["players"] == []
+
+
+def test_units_are_served_once_their_pass_is_complete(feed, clock):
+    feed.open_lease("inst1", 60)
+    feed.on_units("inst1", batch(1, 1, ["a", "b"], False, 3))
+    assert feed.view("inst1")["units"] == []
+    feed.on_units("inst1", batch(1, 3, ["c"], True, 3))
+    view = feed.view("inst1")
+    assert [u["name"] for u in view["units"]] == ["a", "b", "c"]
+    assert view["units_pass"] == 1
+    # the next pass under way: the complete one stays served
+    feed.on_units("inst1", batch(2, 1, ["a"], False, 3))
+    assert [u["name"] for u in feed.view("inst1")["units"]] == ["a", "b", "c"]
+
+
+def test_a_pass_cut_short_is_dropped(feed):
+    feed.open_lease("inst1", 60)
+    feed.on_units("inst1", batch(1, 1, ["a", "b"], False, 4))
+    feed.on_units("inst1", batch(2, 1, ["x"], True, 1))  # pass 1 never ended
+    assert [u["name"] for u in feed.view("inst1")["units"]] == ["x"]
+
+
+def test_a_mission_started_again_restarts_its_passes(feed):
+    feed.open_lease("inst1", 60)
+    feed.on_units("inst1", batch(1, 1, ["a", "b"], False, 4))
+    feed.on_units("inst1", batch(1, 1, ["new"], True, 1))  # pass 1 of the new mission
+    assert [u["name"] for u in feed.view("inst1")["units"]] == ["new"]
+
+
+def test_instances_are_kept_apart(feed):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst2", {"players": [player()]})
+    assert feed.view("inst1")["players"] == []
+    assert feed.view("inst2")["players"] == []  # no lease there
+
+
+def test_a_refresh_is_counted_with_its_captures(feed):
+    assert feed.view("inst1")["refresh"]["seq"] == 0
+    feed.on_refresh("inst1", {"captures": [{"zone": "Tal Rifaat", "side": "blue"}]})
+    refresh = feed.view("inst1")["refresh"]
+    assert refresh["seq"] == 1 and refresh["captures"] == [{"zone": "Tal Rifaat", "side": "blue"}]
+
+
+@pytest.mark.parametrize(("asked", "lease"), [(None, 60), ("junk", 60), (0, 1), (30, 30), (100000, 300)])
+def test_the_lease_asked_is_bounded(asked, lease):
+    assert live.lease_seconds(asked) == lease
+
+
+# ------------------------------------------------------------------------------ routes
+
+
+class FakeVerifier:
+    """403 without the key; ``scheme`` stamps the request as the real verifier does."""
+
+    def __init__(self):
+        self.scheme = "api_key"
+
+    def legacy_dependency(self, *, path):
+        async def auth(request: Request):
+            if self.scheme == "none":
+                request.state.auth_scheme = "none"
+                return
+            if request.headers.get("X-API-Key") != KEY:
+                raise HTTPException(status_code=403, detail="Forbidden")
+            request.state.auth_scheme = self.scheme
+        return auth
+
+
+class World:
+    def __init__(self, root: Path):
+        self.root = root
+        self.status = "Running"
+        self.sent: list[tuple[str, int]] = []
+        self.send_ok = True
+        saves = root / "inst1" / "Missions" / "Saves"
+        shutil.copytree(FIXTURES, saves, copy_function=shutil.copy)
+
+    def instances(self):
+        return [InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", self.status)]
+
+    async def send_lease(self, instance, seconds):
+        self.sent.append((instance, seconds))
+        return self.send_ok
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+@pytest.fixture
+def verifier():
+    return FakeVerifier()
+
+
+@pytest.fixture
+def service(world, clock):
+    return CampaignService(world.instances, lambda: {}, world.send_lease, live.LiveFeed(clock))
+
+
+@pytest.fixture
+def client(service, verifier):
+    app = FastAPI()
+    app.include_router(make_router(service, verifier, "/serverapi"))
+    return TestClient(app)
+
+
+def lease(client, **params):
+    return client.post("/serverapi/campaign/live/lease", params={"key": CAMPAIGN, **params}, headers=HEAD)
+
+
+def test_the_lease_is_passed_on_to_the_mission(client, world):
+    r = lease(client, seconds=45)
+    assert r.status_code == 200
+    assert r.json() == {"key": CAMPAIGN, "lease_seconds": 45}
+    assert world.sent == [("inst1", 45)]
+
+
+def test_the_lease_defaults_to_a_minute(client, world):
+    assert lease(client).status_code == 200
+    assert world.sent == [("inst1", 60)]
+
+
+@pytest.mark.parametrize("seconds", [0, 301, "x"])
+def test_a_bad_lease_is_422(client, world, seconds):
+    assert lease(client, seconds=seconds).status_code == 422
+    assert world.sent == []
+
+
+def test_no_lease_while_the_server_is_down(client, world):
+    world.status = "Shutdown"
+    r = lease(client)
+    assert r.status_code == 409 and r.json()["reason"] == "server_not_running"
+    assert world.sent == []
+
+
+def test_a_lease_that_cannot_be_sent_is_503(client, world, service):
+    world.send_ok = False
+    assert lease(client).status_code == 503
+    assert service.feed.view("inst1")["lease_seconds_left"] == 0
+
+
+def test_the_live_route_serves_what_arrived_during_the_lease(client, service):
+    lease(client)
+    service.feed.on_players("inst1", {"players": [player()]})
+    r = client.get("/serverapi/campaign/live", params={"key": CAMPAIGN}, headers=HEAD)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key"] == CAMPAIGN and body["players"][0]["playerName"] == "Zip"
+    assert body["lease_seconds_left"] == 60
+
+
+def test_the_live_route_is_empty_without_a_lease(client, service):
+    service.feed.on_players("inst1", {"players": [player()]})
+    body = client.get("/serverapi/campaign/live", params={"key": CAMPAIGN}, headers=HEAD).json()
+    assert body["players"] == [] and body["units"] == []
+
+
+@pytest.mark.parametrize("path", ["/serverapi/campaign/live", "/serverapi/campaign/live/lease"])
+def test_no_key_is_403(client, path):
+    method = client.post if path.endswith("lease") else client.get
+    assert method(path, params={"key": CAMPAIGN}).status_code == 403
+
+
+@pytest.mark.parametrize("path", ["/serverapi/campaign/live", "/serverapi/campaign/live/lease"])
+def test_a_route_left_open_to_anyone_still_refuses(client, verifier, world, path):
+    verifier.scheme = "none"
+    method = client.post if path.endswith("lease") else client.get
+    assert method(path, params={"key": CAMPAIGN}).status_code == 403
+    assert world.sent == []
+
+
+def test_an_unknown_campaign_is_404(client, world):
+    assert lease(client, key="inst1@Nowhere").status_code == 404
+    assert world.sent == []
+
+
+def test_a_refresh_reads_the_instances_campaigns_at_once(service, world):
+    calls = []
+    original = service.reader.read
+
+    async def read(path):
+        calls.append(path)
+        return await original(path)
+
+    service.reader.read = read
+    asyncio.run(service.refreshed("inst1", {"captures": [{"zone": "Tal Rifaat", "side": "blue"}]}))
+    assert calls and all(p.parent.parent == world.root / "inst1" / "Missions" / "Saves" for p in calls)
+    assert service.feed.view("inst1")["refresh"]["seq"] == 1

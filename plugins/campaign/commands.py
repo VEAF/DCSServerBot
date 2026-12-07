@@ -6,23 +6,25 @@ from services.bot import DCSServerBot
 from services.webservice import WebService
 from services.webservice.api_auth import ApiAuthPolicy, ApiVerifier
 from services.webservice.registry import exclude_router, include_router_counted
-from typing import Any
+from typing import Any, Type
 
+from .listener import CampaignListener
 from .service import CampaignService, InstanceInfo, make_router
 
 
-class Campaign(Plugin):
-    """Serves persistent-campaign state files through the REST API (``/campaign/list``, ``/campaign/sitac``).
+class Campaign(Plugin[CampaignListener]):
+    """Serves persistent-campaign state files through the REST API (``/campaign/list``, ``/campaign/sitac``), and
+    the live feed a game master asks for (``/campaign/live/lease``, ``/campaign/live``).
 
     The routes share the restapi plugin's prefix, key and per-endpoint levels.
     """
 
-    def __init__(self, bot: DCSServerBot):
-        super().__init__(bot)
+    def __init__(self, bot: DCSServerBot, eventlistener: Type[CampaignListener] = None):
+        super().__init__(bot, eventlistener)
         self.app: FastAPI | None = None
         #: what this instance's include appended to the app — the only thing an unload can remove
         self._included: list[Any] = []
-        self.service = CampaignService(self._instances, self.get_config)
+        self.service = CampaignService(self._instances, self.get_config, self._send_lease)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -46,6 +48,19 @@ class Campaign(Plugin):
                 server_status=server.status.value if server else None
             ))
         return infos
+
+    async def _send_lease(self, instance_name: str, seconds: int) -> bool:
+        """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``)."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        if server is None:
+            return False
+        try:
+            await server.send_to_dcs({"command": "campaignRealtimeLease", "seconds": seconds})
+        except Exception as error:  # the route answers 503; the bot goes on
+            self.log.warning(f"campaign: {instance_name}: cannot send the live lease: {error}")
+            return False
+        return True
 
     async def init_webservice(self):
         # give the webservice 10 seconds to launch on master switches
@@ -84,4 +99,4 @@ class Campaign(Plugin):
 async def setup(bot: DCSServerBot):
     if 'restapi' not in bot.plugins:
         raise PluginRequiredError('restapi')
-    await bot.add_cog(Campaign(bot))
+    await bot.add_cog(Campaign(bot, CampaignListener))
