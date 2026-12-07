@@ -1,0 +1,124 @@
+"""The live feed of a running campaign, in memory: what the mission sends while a game master's lease is open.
+
+The mission (VEAF scripts, ``veafCampaign``) sends nothing until the bot opens a lease (``campaignRealtimeLease``,
+forwarded to ``veafCampaign.realtimeLease(seconds)``).  While the lease runs it sends, through
+``dcsbot.sendBotTable``:
+
+- ``campaignLivePlayers``: ``{time, players}``, the players' aircraft, every second by default;
+- ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
+  pass is complete when its ``last`` batch arrives, and only complete passes are served;
+- ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
+
+Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+DEFAULT_LEASE_SECONDS = 60
+MAX_LEASE_SECONDS = 300
+
+
+@dataclass
+class _Feed:
+    """One instance's feed."""
+    lease_until: float | None = None
+    lease_seconds: float = DEFAULT_LEASE_SECONDS
+    players: list[Any] = field(default_factory=list)
+    players_at: float | None = None
+    units: list[Any] = field(default_factory=list)
+    units_at: float | None = None
+    units_pass: int | None = None
+    #: the pass being received: its number and the units of its batches so far
+    pending_pass: int | None = None
+    pending_units: list[Any] = field(default_factory=list)
+    refresh_seq: int = 0
+    refresh_at: float | None = None
+    captures: list[Any] = field(default_factory=list)
+
+
+def lease_seconds(value: Any) -> int:
+    """The lease asked for, as whole seconds between 1 and ``MAX_LEASE_SECONDS``; ``DEFAULT_LEASE_SECONDS`` when
+    the value is not a number."""
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_LEASE_SECONDS
+    return max(1, min(seconds, MAX_LEASE_SECONDS))
+
+
+class LiveFeed:
+    """The last live tables of each instance, and its lease.  ``clock`` is ``time.monotonic`` but in tests."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._feeds: dict[str, _Feed] = {}
+
+    def _feed(self, instance: str) -> _Feed:
+        return self._feeds.setdefault(instance, _Feed())
+
+    def _leased(self, feed: _Feed, now: float) -> bool:
+        return feed.lease_until is not None and now < feed.lease_until
+
+    def open_lease(self, instance: str, seconds: int) -> None:
+        """Open or renew the lease of an instance for ``seconds``."""
+        feed = self._feed(instance)
+        feed.lease_until = self._clock() + seconds
+        feed.lease_seconds = seconds
+
+    def on_players(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignLivePlayers`` table arrived."""
+        players = data.get("players")
+        feed = self._feed(instance)
+        feed.players = players if isinstance(players, list) else []
+        feed.players_at = self._clock()
+
+    def on_units(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignLiveUnits`` batch arrived: added to its pass, and the pass served once its last batch is in.
+        A batch of another pass, or the first batch of a pass (a mission started again counts from 1), starts a new
+        one."""
+        feed = self._feed(instance)
+        number = data.get("pass")
+        units = data.get("units")
+        if number != feed.pending_pass or data.get("first") == 1:
+            feed.pending_pass, feed.pending_units = number, []
+        if isinstance(units, list):
+            feed.pending_units.extend(units)
+        if data.get("last"):
+            feed.units, feed.units_at, feed.units_pass = feed.pending_units, self._clock(), number
+            feed.pending_pass, feed.pending_units = None, []
+
+    def on_refresh(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignRefresh`` arrived: a save holding a capture was just written."""
+        feed = self._feed(instance)
+        captures = data.get("captures")
+        feed.refresh_seq += 1
+        feed.refresh_at = self._clock()
+        feed.captures = captures if isinstance(captures, list) else []
+
+    def view(self, instance: str) -> dict[str, Any]:
+        """What the live route serves: the lease left, the last players and the last complete pass of units, each
+        with its age; empty lists when no lease runs, or for a table older than the lease.  ``refresh`` counts the
+        captures pushed since the bot started, so the website reads the sitac again when it moves."""
+        feed = self._feeds.get(instance) or _Feed()
+        now = self._clock()
+        leased = self._leased(feed, now)
+
+        def fresh(at: float | None) -> bool:
+            return leased and at is not None and now - at <= feed.lease_seconds
+
+        def age(at: float | None) -> float | None:
+            return round(now - at, 1) if at is not None else None
+
+        players_fresh, units_fresh = fresh(feed.players_at), fresh(feed.units_at)
+        return {
+            "lease_seconds_left": round(feed.lease_until - now, 1) if leased and feed.lease_until else 0,
+            "players": feed.players if players_fresh else [],
+            "players_age_seconds": age(feed.players_at) if players_fresh else None,
+            "units": feed.units if units_fresh else [],
+            "units_age_seconds": age(feed.units_at) if units_fresh else None,
+            "units_pass": feed.units_pass if units_fresh else None,
+            "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
+        }

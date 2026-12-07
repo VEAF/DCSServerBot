@@ -1,9 +1,9 @@
 # Plugin Campaign
-Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk.
+Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk, and the [live feed](#the-live-feed) a game master asks for.
 
 A persistent campaign saves itself to `<missions_dir>\Saves\<folder>\persistent.state`, a Lua data literal; newer builds write it in turn to two slots, `persistent.state` and `persistent.state.b` (see [How it reads](#how-it-reads)).
 Its `sitac` block holds what a map needs.
-The plugin finds those files on the instances of the node, reads them, and answers two `GET` routes.
+The plugin finds those files on the instances of the node, reads them, and answers two `GET` routes; the live feed adds two more.
 It is generic: it names no community and no mission.
 
 ## Configuration
@@ -23,6 +23,10 @@ DEFAULT:
     campaign/list:
       security: {remote: api_key}
     campaign/sitac:
+      security: {remote: api_key}
+    campaign/live/lease:
+      security: {remote: api_key}
+    campaign/live:
       security: {remote: api_key}
 ```
 Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes. `enabled: false` under an endpoint removes the route, as for the other restapi routes.
@@ -78,6 +82,39 @@ A `route` (of a unit or a delivery) leaves as its `[lat, lon]` pairs only.
 **The players' side** is the block's `player_side` key (`blue` or `red`, written by the campaign from its `player_side` option); absent (older files) or any other value reads as `blue`. The `public` and `advanced` views always carry the side they were cut for, so the website knows which side it shows.
 `sides` is read as `resources` (the current writer) or `stock`, plus `credits`; the enemy side never leaves in `public` or `advanced`.
 A save file cut in the middle of a multi-byte character (a player's name) is a cut file like any other: never served, and `/campaign/list` still answers.
+
+## The live feed
+The state file is written once a minute: asking for it faster shows nothing new.
+For a game master who wants to follow the aircraft as they fly, the mission also sends positions straight to the bot, **only while a lease is open**.
+The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-Tools, FEAT-CAMPAIGN-SITAC-REALTIME); a mission without them ignores the lease.
+
+1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
+2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafCampaign.realtimeLease(seconds)` in the mission environment.
+3. While the lease runs, the mission sends through `dcsbot.sendBotTable`, and this plugin's listener keeps in memory (never on disk) the last table of each:
+   - `campaignLivePlayers` `{time, players}`: the players' aircraft, every second by default, in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees from the map's north) and `speed` (m/s);
+   - `campaignLiveUnits` `{time, pass, first, count, total, last, units}`: the ground units, every 3 s by default, a batch at a time, in the `units` shape of the `sitac` block plus `name`. The units of a pass are served once its `last` batch is in; a pass cut short is dropped.
+4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
+
+At each capture, the mission pushes `campaignRefresh` `{time, captures}` once the save that holds it is written, lease or not.
+The plugin reads the instance's campaigns at once, so the next `/campaign/sitac` finds the new state parsed, and counts the push in the live route's `refresh`.
+
+The rates are the mission's settings (`dynamic.realtime` of the campaign); the bot has none.
+
+### `POST /campaign/live/lease`
+Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), and `seconds` (1 to 300, default 60; anything else is a 422).
+Answer: `{key, lease_seconds}`.
+409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
+
+### `GET /campaign/live`
+Parameters: the campaign, as above.
+Answer: `{key, lease_seconds_left, players, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
+`players` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
+`refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
+
+**Game master only.** The website calls both routes only for a game master; as for the views, the bot trusts it and checks nothing more than the key.
+A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
+The live tables are the `full` view's: every unit, whatever its `detected` tag.
+On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.

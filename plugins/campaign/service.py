@@ -9,15 +9,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import reader
+from . import live, reader
 
 DEFAULT_STALE_SECONDS = 600
+#: the bot's statuses of a server whose mission can take a lease
+LEASE_STATUSES = ("Running", "Paused")
 VIEWS = reader.VIEWS
 
 
@@ -34,10 +36,14 @@ class InstanceInfo:
 
 class CampaignService:
 
-    def __init__(self, instances: Callable[[], Iterable[InstanceInfo]], config: Callable[[], dict[str, Any]]):
+    def __init__(self, instances: Callable[[], Iterable[InstanceInfo]], config: Callable[[], dict[str, Any]],
+                 send_lease: Callable[[str, int], Awaitable[bool]] | None = None, feed: live.LiveFeed | None = None):
         self._instances = instances
         self._config = config
+        #: hands a lease to the mission of an instance's server; False when it could not
+        self._send_lease = send_lease
         self.reader = reader.StateReader()
+        self.feed = feed or live.LiveFeed()
 
     # -- config -----------------------------------------------------------------------------
 
@@ -119,6 +125,36 @@ class CampaignService:
         return reader.build_envelope(found, info.server_name or info.name, info.server_status or "Unknown",
                                      read, view=view, stale_seconds=stale_seconds)
 
+    # -- the live feed ----------------------------------------------------------------------
+
+    async def open_lease(self, key: str | None, server_name: str | None, campaign: str | None, seconds: Any
+                         ) -> dict[str, Any]:
+        """Open or renew the live feed's lease of a campaign's mission (FEAT-CAMPAIGN-SITAC-REALTIME)."""
+        found, info = self._find(key, server_name, campaign)
+        if info.server_status not in LEASE_STATUSES or self._send_lease is None:
+            raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
+        lease = live.lease_seconds(seconds)
+        if not await self._send_lease(info.name, lease):
+            raise reader.CampaignError(503, "lease_not_sent", "the lease could not be handed to the mission")
+        self.feed.open_lease(info.name, lease)
+        return {"key": found.key, "lease_seconds": lease}
+
+    async def live(self, key: str | None, server_name: str | None, campaign: str | None) -> dict[str, Any]:
+        """The last live tables of a campaign's mission, while its lease runs."""
+        found, info = self._find(key, server_name, campaign)
+        return {"key": found.key, **self.feed.view(info.name)}
+
+    async def refreshed(self, instance: str, data: dict[str, Any]) -> None:
+        """A save holding a capture was just written (``campaignRefresh``): noted for the live route, and the
+        instance's campaigns read at once, so that the next sitac request finds them parsed."""
+        self.feed.on_refresh(instance, data)
+        for campaign, info in self._campaigns():
+            if info.name == instance:
+                try:
+                    await self.reader.read(campaign.state_path)
+                except reader.CampaignError:
+                    pass  # /campaign/sitac says why when it is asked
+
 
 def _error(error: reader.CampaignError) -> JSONResponse:
     headers = {"Retry-After": "5"} if error.status == 503 else None
@@ -126,7 +162,7 @@ def _error(error: reader.CampaignError) -> JSONResponse:
 
 
 def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> APIRouter:
-    """The router of the two routes; ``verifier`` is an ``ApiVerifier`` (the restapi key and levels)."""
+    """The router of the campaign routes; ``verifier`` is an ``ApiVerifier`` (the restapi key and levels)."""
     router = APIRouter(prefix=prefix)
 
     async def list_route():
@@ -145,6 +181,31 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         except reader.CampaignError as error:
             return _error(error)
 
+    def refused(request: Request) -> JSONResponse | None:
+        # the live routes are the game master's: never with no credential, whatever restapi.yaml says
+        if getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": "the live feed needs a credential"}, status_code=403)
+        return None
+
+    async def lease_route(request: Request, key: str | None = Query(default=None),
+                          server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
+                          seconds: int = Query(default=live.DEFAULT_LEASE_SECONDS, ge=1, le=live.MAX_LEASE_SECONDS)):
+        if (refusal := refused(request)) is not None:
+            return refusal
+        try:
+            return await service.open_lease(key, server_name, campaign, seconds)
+        except reader.CampaignError as error:
+            return _error(error)
+
+    async def live_route(request: Request, key: str | None = Query(default=None),
+                         server_name: str | None = Query(default=None), campaign: str | None = Query(default=None)):
+        if (refusal := refused(request)) is not None:
+            return refusal
+        try:
+            return await service.live(key, server_name, campaign)
+        except reader.CampaignError as error:
+            return _error(error)
+
     # like restapi: an endpoint switched off (``endpoints.<path>.enabled: false``) is not mounted at all
     policy = getattr(verifier, "policy", None)
 
@@ -159,4 +220,12 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         router.add_api_route("/campaign/sitac", sitac_route, methods=["GET"], tags=["Campaign"],
                              summary="The sitac block of one campaign (public, advanced or full view).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/sitac"))])
+    if enabled("campaign/live/lease"):
+        router.add_api_route("/campaign/live/lease", lease_route, methods=["POST"], tags=["Campaign"],
+                             summary="Open or renew the live feed of a campaign's mission (game master).",
+                             dependencies=[Depends(verifier.legacy_dependency(path="campaign/live/lease"))])
+    if enabled("campaign/live"):
+        router.add_api_route("/campaign/live", live_route, methods=["GET"], tags=["Campaign"],
+                             summary="The last live positions of a campaign's mission (game master).",
+                             dependencies=[Depends(verifier.legacy_dependency(path="campaign/live"))])
     return router
