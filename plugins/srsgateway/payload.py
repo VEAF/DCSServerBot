@@ -177,7 +177,11 @@ def resolve_sound_file(raw: Any, allowed_dirs: Iterable[str]) -> Path:
     if not isinstance(raw, str) or not raw.strip():
         raise InvalidMessage("srsPlay without file")
     raw = raw.strip()
-    folders = [Path(os.path.expandvars(folder)).resolve() for folder in allowed_dirs if folder]
+    # a UNC or device path (\\host\share, //host/share, \\?\, \\.\) would reach the network or a device
+    # as soon as the file system is asked about it, before any check: refused on its text alone
+    if raw[:2] in ("\\\\", "//", "\\/", "/\\") or PureWindowsPath(raw).drive.startswith(("\\", "/")):
+        raise InvalidMessage(f"file {raw!r}: network and device paths are not allowed")
+    folders =[Path(os.path.expandvars(folder)).resolve() for folder in allowed_dirs if folder]
     if not folders:
         raise InvalidMessage("no allowed sound folder is configured (allowed_dirs)")
     # both separators count: the mission is on Windows, the parts must be checked whatever the host
@@ -190,6 +194,10 @@ def resolve_sound_file(raw: Any, allowed_dirs: Iterable[str]) -> Path:
     if candidate.suffix.lower() not in SOUND_EXTENSIONS:
         raise InvalidMessage(f"file {raw!r} is not one of {', '.join(SOUND_EXTENSIONS)}")
     if candidate.is_absolute():
+        # checked on the text first, so the file system is only asked about paths inside the folders;
+        # checked again once resolved, for links
+        if not any(_is_within(Path(os.path.normpath(candidate)), folder) for folder in folders):
+            raise InvalidMessage(f"file {raw!r} is outside the allowed folders")
         tries = [candidate]
     elif candidate.anchor:
         # "C:file" or "\file": anchored but not absolute, too ambiguous to look up

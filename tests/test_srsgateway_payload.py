@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import needs_symlinks
+from conftest import needs_symlinks, symlinks_available  # noqa: F401 (the skipif string needs it)
 from plugins.srsgateway import payload
 from plugins.srsgateway.payload import InvalidMessage, build_meta, build_say, resolve_sound_file
 
@@ -128,6 +128,36 @@ def test_dot_dot_is_refused(sounds, raw):
 def test_absolute_file_outside_the_folders_is_refused(sounds, tmp_path):
     with pytest.raises(InvalidMessage, match="outside"):
         resolve_sound_file(str(tmp_path / "outside" / "secret.mp3"), [str(sounds)])
+
+
+@pytest.mark.parametrize("raw", [
+    r"\\attacker\share\x.mp3",
+    "//attacker/share/x.mp3",
+    r"\\?\C:\x.mp3",
+    r"\\.\pipe\x.mp3",
+])
+def test_network_and_device_paths_are_refused_before_any_access(sounds, raw, monkeypatch):
+    def no_access(*_args, **_kwargs):
+        raise AssertionError("the file system was asked about a hostile path")
+
+    monkeypatch.setattr(payload.Path, "resolve", no_access)
+    monkeypatch.setattr(payload.Path, "stat", no_access)
+    with pytest.raises(InvalidMessage):
+        resolve_sound_file(raw, [str(sounds)])
+
+
+def test_absolute_path_outside_is_refused_before_any_access(sounds, tmp_path, monkeypatch):
+    allowed = [str(sounds)]
+    folders_resolved = sounds.resolve()  # resolved before the patch, as the function does with its folders
+
+    def resolve_only_folders(self, *args, **kwargs):
+        if self == sounds:
+            return folders_resolved
+        raise AssertionError("the file system was asked about a path outside the folders")
+
+    monkeypatch.setattr(payload.Path, "resolve", resolve_only_folders)
+    with pytest.raises(InvalidMessage, match="outside"):
+        resolve_sound_file(str(tmp_path / "outside" / "secret.mp3"), allowed)
 
 
 def test_other_extension_is_refused(sounds):
