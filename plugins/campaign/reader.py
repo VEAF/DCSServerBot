@@ -353,7 +353,7 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 
 #: The keys the advanced view lets through, per unit and per part of a side's supply (whitelists, as in public).
 #: ``detected`` is not listed: the tag decides what leaves and never leaves itself.
-ADVANCED_UNIT_KEYS = ("side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route")
+ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route")
 ADVANCED_SUPPLY_KEYS = ("stock", "per_hour")
 ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")

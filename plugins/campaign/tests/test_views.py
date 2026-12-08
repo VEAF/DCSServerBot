@@ -131,6 +131,8 @@ def test_advanced_is_a_whitelist_for_units_and_supply():
     assert "newSecret" not in str(out) and "health" not in str(out)
     assert out["supply"]["blue"]["deliveries"][0]["route"] == [[36.9, 35.4], [36.5, 36.9]]
     assert set(out["units"][0]) == {"side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route"}
+    block["units"][0]["role"] = "heavy_armor"  # the unit's family, for the map's icon
+    assert reader.advanced_view(block)["units"][0]["role"] == "heavy_armor"
     full = reader.view_of(block, "full")
     assert full["units"][0]["newSecret"] == 1 and full["supply"]["blue"]["deliveries"][0]["newSecret"] == 1
 
