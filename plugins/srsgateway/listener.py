@@ -1,10 +1,14 @@
 import asyncio
 
-from core import EventListener, Server, event
+from core import EventListener, Server, Status, event
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .commands import SrsGateway
+
+#: after onSimulationStart, when the mission's scripts have run: the smooth pause of the VEAF servers
+#: (servers.yaml, smooth_pause: 5) runs the mission a few seconds, then pauses it again
+REQUEST_AFTER_START_SECONDS = 10
 
 
 class SrsGatewayListener(EventListener["SrsGateway"]):
@@ -41,6 +45,18 @@ class SrsGatewayListener(EventListener["SrsGateway"]):
     async def onSimulationStop(self, server: Server, _data: dict) -> None:
         if server.instance:
             self.plugin.presets.clear(server.instance.name)
+
+    @event(name="onSimulationStart")
+    async def onSimulationStart(self, server: Server, _data: dict) -> None:
+        # The mission sends its list 1 s of mission time after its start, which a paused empty server may never
+        # reach; ask again once its scripts have run (a_do_script also runs while the mission is paused)
+        if server.instance:
+            asyncio.create_task(self._request_presets_later(server))
+
+    async def _request_presets_later(self, server: Server) -> None:
+        await asyncio.sleep(REQUEST_AFTER_START_SECONDS)
+        if server.status in (Status.RUNNING, Status.PAUSED):
+            await server.send_to_dcs({"command": "radioPresetsRequest"})
 
     @event(name="registerDCSServer")
     async def registerDCSServer(self, server: Server, data: dict) -> None:

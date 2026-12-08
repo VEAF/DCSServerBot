@@ -5,10 +5,12 @@ Pinned here:
 * a channel is kept only with a name, a frequency between 1 and 1000 MHz, a known side and AM or FM; an unknown
   kind reads as ``other``; texts are cut and stripped of control characters; a Lua list may arrive as a dict;
 * each ``radioPresets`` replaces the instance's list; a mission load or a stop forgets it;
-* ``GET /radio/presets`` serves the list of a DCS server name or an instance name, 404 for an unknown server,
-  an empty list with ``seq: null`` when the mission sent nothing, 403 without the key;
+* ``GET /radio/presets`` serves the list of a DCS server name or an instance name, with the mission's name, 404 for
+  an unknown server, an empty list with ``seq: null`` when the mission sent nothing, an empty list when no mission
+  runs (even if an old list is kept: DCS gone without onSimulationStop), 403 without the key;
 * the listener keeps the list per instance, ignores a server with no local instance, and asks a running mission
-  for its list again when the bot connects to it.
+  for its list again when the bot connects to it and once the mission's scripts have run after its start;
+* the plugin asks every running mission of the node for its list once its route is mounted (a reload).
 """
 from __future__ import annotations
 
@@ -21,9 +23,11 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
+from core import Status  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from plugins.srsgateway import listener as listener_module  # noqa: E402
 from plugins.srsgateway.listener import SrsGatewayListener  # noqa: E402
 from plugins.srsgateway.presets import MAX_PRESETS, PresetStore, parse_preset, parse_presets  # noqa: E402
 from plugins.srsgateway.service import make_router  # noqa: E402
@@ -146,8 +150,9 @@ class FakeVerifier:
 
 
 def resolve(server_name):
-    return {"VEAF Training": ("inst1", "VEAF Training"), "inst1": ("inst1", "VEAF Training"),
-            "inst2": ("inst2", "inst2")}.get(server_name)
+    running = ("inst1", "VEAF Training", True, "Training.miz")
+    return {"VEAF Training": running, "inst1": running, "inst2": ("inst2", "inst2", True, None),
+            "inst3": ("inst3", "Stopped server", False, None)}.get(server_name)
 
 
 @pytest.fixture
@@ -167,15 +172,25 @@ def test_route_serves_the_list_by_server_name_or_instance(client, store):
     for name in ("VEAF Training", "inst1"):
         response = client.get("/serverapi/radio/presets", params={"server_name": name}, headers={"X-API-Key": KEY})
         assert response.status_code == 200
-        assert response.json() == {"server_name": "VEAF Training", "theatre": "Caucasus", "seq": 7,
-                                   "age_seconds": 0.0, "presets": [MAGIC]}
+        assert response.json() == {"server_name": "VEAF Training", "mission": "Training.miz", "theatre": "Caucasus",
+                                   "seq": 7, "age_seconds": 0.0, "presets": [MAGIC]}
 
 
 def test_route_known_server_without_a_list_is_empty(client):
     response = client.get("/serverapi/radio/presets", params={"server_name": "inst2"}, headers={"X-API-Key": KEY})
     assert response.status_code == 200
-    assert response.json() == {"server_name": "inst2", "theatre": None, "seq": None, "age_seconds": None,
-                               "presets": []}
+    assert response.json() == {"server_name": "inst2", "mission": None, "theatre": None, "seq": None,
+                               "age_seconds": None, "presets": []}
+
+
+def test_route_serves_no_old_list_when_no_mission_runs(client, store):
+    # GIVEN a list kept for a server whose DCS went away without onSimulationStop
+    store.on_presets("inst3", {"seq": 3, "presets": [MAGIC]})
+    # WHEN
+    response = client.get("/serverapi/radio/presets", params={"server_name": "inst3"}, headers={"X-API-Key": KEY})
+    # THEN
+    assert response.status_code == 200
+    assert response.json()["presets"] == [] and response.json()["seq"] is None
 
 
 def test_route_unknown_server_is_404(client):
@@ -202,9 +217,11 @@ def test_route_switched_off_is_not_mounted(store):
 # --------------------------------------------------------------------------------------- listener
 
 class FakeServer:
-    def __init__(self, instance="inst1"):
+    def __init__(self, instance="inst1", status=Status.RUNNING, mission="Training.miz"):
         self.name = "VEAF Training"
         self.instance = types.SimpleNamespace(name=instance) if instance else None
+        self.status = status
+        self.current_mission = types.SimpleNamespace(name=mission) if mission else None
         self.sent = []
 
     async def send_to_dcs(self, message):
@@ -259,17 +276,65 @@ def test_listener_asks_a_running_mission_again_when_the_bot_connects():
     assert asyncio.run(body({"current_mission": None})) == []
 
 
-# ------------------------------------------------------------------------------------ the resolver
+def started(listener, server):
+    async def body():
+        await SrsGatewayListener.__events__["onSimulationStart"](listener, server, {})
+        for _ in range(3):
+            await asyncio.sleep(0)
+    asyncio.run(body())
+    return server.sent
 
-def test_resolve_instance_by_server_name_then_instance_name():
+
+@pytest.mark.parametrize("status, asked", [(Status.PAUSED, True), (Status.RUNNING, True), (Status.STOPPED, False)])
+def test_listener_asks_the_mission_again_once_its_scripts_ran(monkeypatch, status, asked):
+    # GIVEN no wait, and a server whose mission is paused, running, or stopped in the meantime
+    monkeypatch.setattr(listener_module, "REQUEST_AFTER_START_SECONDS", 0)
+    # WHEN the simulation starts / THEN
+    expected = [{"command": "radioPresetsRequest"}] if asked else []
+    assert started(make_listener(), FakeServer(status=status)) == expected
+
+
+def test_listener_does_not_ask_a_server_without_local_instance(monkeypatch):
+    monkeypatch.setattr(listener_module, "REQUEST_AFTER_START_SECONDS", 0)
+    assert started(make_listener(), FakeServer(instance=None)) == []
+
+
+# ------------------------------------------------------------------------------------ the plugin
+
+def make_plugin(**instances):
     from plugins.srsgateway.commands import SrsGateway
     plugin = object.__new__(SrsGateway)
-    server = types.SimpleNamespace(name="VEAF Training")
     plugin.node = types.SimpleNamespace(instances={
-        "inst1": types.SimpleNamespace(name="inst1", server=server),
-        "inst2": types.SimpleNamespace(name="inst2", server=None),
-    })
-    assert plugin.resolve_instance("VEAF Training") == ("inst1", "VEAF Training")
-    assert plugin.resolve_instance("inst1") == ("inst1", "VEAF Training")
-    assert plugin.resolve_instance("inst2") == ("inst2", "inst2")
+        name: types.SimpleNamespace(name=name, server=server) for name, server in instances.items()})
+    return plugin
+
+
+def test_resolve_instance_by_server_name_then_instance_name():
+    # GIVEN a running server, an instance without server and a stopped server
+    stopped = FakeServer(status=Status.STOPPED)
+    stopped.name = "Stopped server"
+    plugin = make_plugin(inst1=FakeServer(), inst2=None, inst3=stopped)
+
+    # THEN
+    assert plugin.resolve_instance("VEAF Training") == ("inst1", "VEAF Training", True, "Training.miz")
+    assert plugin.resolve_instance("inst1") == ("inst1", "VEAF Training", True, "Training.miz")
+    assert plugin.resolve_instance("inst2") == ("inst2", "inst2", False, None)
+    assert plugin.resolve_instance("Stopped server") == ("inst3", "Stopped server", False, None)
     assert plugin.resolve_instance("nope") is None
+
+
+def test_the_plugin_asks_every_running_mission_once_its_route_is_mounted():
+    # GIVEN a paused mission, a stopped server and an instance without server
+    paused, stopped = FakeServer(status=Status.PAUSED), FakeServer(status=Status.STOPPED)
+    plugin = make_plugin(inst1=paused, inst2=stopped, inst3=None)
+
+    async def body():
+        # WHEN
+        plugin.request_presets()
+        await asyncio.sleep(0)
+
+    asyncio.run(body())
+
+    # THEN
+    assert paused.sent == [{"command": "radioPresetsRequest"}]
+    assert stopped.sent == []

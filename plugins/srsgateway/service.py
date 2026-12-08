@@ -12,8 +12,9 @@ from fastapi.responses import JSONResponse
 
 from .presets import PresetStore
 
-#: (instance name, the DCS server's name) of a server name or an instance name; None when unknown
-Resolver = Callable[[str], "tuple[str, str] | None"]
+#: (instance name, the DCS server's name, whether a mission runs, the mission's name) of a server name or an
+#: instance name; None when unknown
+Resolver = Callable[[str], "tuple[str, str, bool, str | None] | None"]
 
 
 def make_router(store: PresetStore, resolve: Resolver, verifier: Any, prefix: str = "") -> APIRouter:
@@ -25,8 +26,9 @@ def make_router(store: PresetStore, resolve: Resolver, verifier: Any, prefix: st
         if found is None:
             return JSONResponse({"reason": "unknown_server", "detail": f"Server '{server_name}' not found."},
                                 status_code=404)
-        instance, name = found
-        return {"server_name": name, **store.view(instance)}
+        instance, name, live, mission = found
+        # no mission running (stopped, loading, or DCS gone without onSimulationStop): no list, even an old one
+        return {"server_name": name, "mission": mission if live else None, **store.view(instance if live else None)}
 
     # like restapi: an endpoint switched off (``endpoints.<path>.enabled: false``) is not mounted at all
     policy = getattr(verifier, "policy", None)

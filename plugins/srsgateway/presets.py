@@ -140,10 +140,10 @@ class PresetStore:
         """The mission is gone (a new one loads, or the server stops): its list goes with it."""
         self._lists.pop(instance, None)
 
-    def view(self, instance: str) -> dict[str, Any]:
+    def view(self, instance: str | None) -> dict[str, Any]:
         """What the route serves: the last list, its ``seq`` and its age; an empty list and ``seq: null`` when
-        the mission has sent nothing (a mission without the VEAF module, or not yet)."""
-        current = self._lists.get(instance) or _List()
+        the mission has sent nothing (a mission without the VEAF module, or not yet), or for ``None``."""
+        current = (self._lists.get(instance) if instance is not None else None) or _List()
         return {
             "theatre": current.theatre,
             "seq": current.seq,

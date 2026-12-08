@@ -5,7 +5,7 @@ import json
 import logging
 import ssl
 
-from core import Plugin, PluginInstallationError, Server, ServiceRegistry, ServiceProxy, utils
+from core import Plugin, PluginInstallationError, Server, ServiceRegistry, ServiceProxy, Status, utils
 from fastapi import FastAPI
 from services.bot import DCSServerBot
 from services.webservice import WebService
@@ -101,16 +101,33 @@ class SrsGateway(Plugin[SrsGatewayListener]):
 
     # ---------------------------------------------------------------------- the presets route
 
-    def resolve_instance(self, server_name: str) -> tuple[str, str] | None:
-        """(instance name, DCS server name) of a DCS server name or an instance name of this node."""
+    @staticmethod
+    def _mission_runs(server: Server | None) -> bool:
+        return server is not None and server.status in (Status.RUNNING, Status.PAUSED)
+
+    def resolve_instance(self, server_name: str) -> tuple[str, str, bool, str | None] | None:
+        """(instance name, DCS server name, whether a mission runs, the mission's name) of a DCS server name or an
+        instance name of this node."""
+        found = None
         for instance in self.node.instances.values():
-            server = instance.server
-            if server and server.name == server_name:
-                return instance.name, server.name
+            if instance.server and instance.server.name == server_name:
+                found = instance
+                break
+        else:
+            found = next((i for i in self.node.instances.values() if i.name == server_name), None)
+        if found is None:
+            return None
+        server = found.server
+        live = self._mission_runs(server)
+        mission = server.current_mission.name if live and server.current_mission else None
+        return found.name, server.name if server else found.name, live, mission
+
+    def request_presets(self) -> None:
+        """Ask every running mission of this node for its channels: after a (re)load of the plugin the store is
+        empty, and a mission sends its list only at its start."""
         for instance in self.node.instances.values():
-            if instance.name == server_name:
-                return instance.name, instance.server.name if instance.server else instance.name
-        return None
+            if self._mission_runs(instance.server):
+                asyncio.create_task(instance.server.send_to_dcs({"command": "radioPresetsRequest"}))
 
     async def init_webservice(self) -> None:
         # the route needs the REST API (its prefix, key and levels); without it, the plugin only talks to SRS
@@ -134,6 +151,7 @@ class SrsGateway(Plugin[SrsGatewayListener]):
             self.log.error(f"  - {self.__cog_name__}: WebService is not available, /radio/presets not served.")
             return
         self.register_routes()
+        self.request_presets()
 
     def register_routes(self) -> None:
         restapi_config = self.get_config(plugin_name='restapi')

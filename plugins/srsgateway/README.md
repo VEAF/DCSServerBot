@@ -81,9 +81,9 @@ The key never appears in the log.
 A mission built with the VEAF scripts (`veafRadioPresets`) publishes its named radio plan: the channels of its `presets.yaml` (airfields, support, carriers, flights…), with their band.
 A website (the VEAF website's Radio page) offers them in a list, so a member tunes "Magic" instead of typing 282.2 AM.
 
-1. At start, the mission sends its whole list through `dcsbot.sendBotTable`; each list replaces the previous one.
+1. At start (1 s of mission time), the mission sends its whole list through `dcsbot.sendBotTable`; each list replaces the previous one.
 2. The plugin keeps it in memory, per instance; it forgets it when a mission loads and when the server stops. Nothing goes to disk.
-3. When the bot connects to a running server (a bot restart), it asks the mission for its list again with `radioPresetsRequest` (this plugin's `lua/commands.lua`). A mission without the module ignores it.
+3. The plugin asks the mission for its list again with `radioPresetsRequest` (this plugin's `lua/commands.lua`): when the bot connects to a running server (a bot restart), 10 s after `onSimulationStart` (a server paused without players may never reach the mission's own sending; the smooth pause has run the mission's scripts by then, and the request also runs while the mission is paused), and to every running server once its route is mounted (a reload of the plugin). A mission without the module ignores it.
 
 ```lua
 dcsbot.sendBotTable({
@@ -123,8 +123,10 @@ DEFAULT:
       security: {remote: api_key}
 ```
 
-Answer: `{server_name, theatre, seq, age_seconds, presets}`, `presets` in the shape above.
+Answer: `{server_name, mission, theatre, seq, age_seconds, presets}`, `presets` in the shape above, `mission` the name of the running mission.
 A known server whose mission sent nothing (a mission without the module, or not yet) answers 200 with `presets: []` and `seq: null`.
+A server with no mission running or paused (stopped, loading, or DCS gone without `onSimulationStop`) answers the same, even if an old list is kept.
+`seq` counts within one mission run: a new mission starts again at 1, so a client that tells lists apart uses `mission` and `seq` together.
 An unknown server answers 404 `{"reason": "unknown_server", ...}`.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/radio/presets` through to the bot.
 
