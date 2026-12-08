@@ -5,12 +5,18 @@ import json
 import logging
 import ssl
 
-from core import Plugin, PluginInstallationError, Server, utils
+from core import Plugin, PluginInstallationError, Server, ServiceRegistry, ServiceProxy, Status, utils
+from fastapi import FastAPI
 from services.bot import DCSServerBot
-from typing import Type
+from services.webservice import WebService
+from services.webservice.api_auth import ApiAuthPolicy, ApiVerifier
+from services.webservice.registry import exclude_router, include_router_counted
+from typing import Any, Type
 
 from .listener import SrsGatewayListener
 from .payload import InvalidMessage, build_meta, build_say, resolve_sound_file
+from .presets import PresetStore
+from .service import make_router
 
 #: the secret store key of the gateway's API key, used when the plugin's yaml has no api_key
 SECRET_KEY = 'srsgateway_api_key'
@@ -25,7 +31,8 @@ CONTENT_TYPES = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg'}
 
 
 class SrsGateway(Plugin[SrsGatewayListener]):
-    """Sends the mission's SRS messages (srsSay, srsPlay) to the VEAF SRS gateway over HTTPS."""
+    """Sends the mission's SRS messages (srsSay, srsPlay) to the VEAF SRS gateway over HTTPS, and serves the radio
+    channels the mission publishes (radioPresets) on ``/radio/presets`` with the restapi prefix, key and levels."""
 
     def __init__(self, bot: DCSServerBot, eventlistener: Type[SrsGatewayListener] = None):
         super().__init__(bot, eventlistener)
@@ -34,6 +41,11 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(MAX_PARALLEL)
         self._tasks: set[asyncio.Task] = set()
+        #: the radio channels of each instance's mission, in memory only
+        self.presets = PresetStore()
+        self.app: FastAPI | None = None
+        #: what this instance's include appended to the app — the only thing an unload can remove
+        self._included: list[Any] = []
 
     # ---------------------------------------------------------------------------------- config
 
@@ -63,7 +75,14 @@ class SrsGateway(Plugin[SrsGatewayListener]):
 
     # ------------------------------------------------------------------------------- lifecycle
 
+    async def cog_load(self) -> None:
+        await super().cog_load()
+        asyncio.create_task(self.init_webservice())
+
     async def cog_unload(self) -> None:
+        if self.app and self._included:
+            exclude_router(self.app, self._included)
+            self._included = []
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
@@ -79,6 +98,71 @@ class SrsGateway(Plugin[SrsGatewayListener]):
             self._session = aiohttp.ClientSession(
                 connector=aiohttp.TCPConnector(ssl=ssl.create_default_context(cafile=certifi.where())))
         return self._session
+
+    # ---------------------------------------------------------------------- the presets route
+
+    @staticmethod
+    def _mission_runs(server: Server | None) -> bool:
+        return server is not None and server.status in (Status.RUNNING, Status.PAUSED)
+
+    def resolve_instance(self, server_name: str) -> tuple[str, str, bool, str | None] | None:
+        """(instance name, DCS server name, whether a mission runs, the mission's name) of a DCS server name or an
+        instance name of this node."""
+        found = None
+        for instance in self.node.instances.values():
+            if instance.server and instance.server.name == server_name:
+                found = instance
+                break
+        else:
+            found = next((i for i in self.node.instances.values() if i.name == server_name), None)
+        if found is None:
+            return None
+        server = found.server
+        live = self._mission_runs(server)
+        mission = server.current_mission.name if live and server.current_mission else None
+        return found.name, server.name if server else found.name, live, mission
+
+    def request_presets(self) -> None:
+        """Ask every running mission of this node for its channels: after a (re)load of the plugin the store is
+        empty, and a mission sends its list only at its start."""
+        for instance in self.node.instances.values():
+            if self._mission_runs(instance.server):
+                asyncio.create_task(instance.server.send_to_dcs({"command": "radioPresetsRequest"}))
+
+    async def init_webservice(self) -> None:
+        # the route needs the REST API (its prefix, key and levels); without it, the plugin only talks to SRS
+        if 'restapi' not in self.node.plugins:
+            self.log.info(f"  - {self.__cog_name__}: no restapi plugin, /radio/presets not served.")
+            return
+        # give the webservice 10 seconds to launch on master switches
+        for _ in range(10):
+            web_service = ServiceRegistry.get(WebService)
+            if isinstance(web_service, ServiceProxy):
+                return
+            if web_service and web_service.is_running():
+                break
+            await asyncio.sleep(1)
+        else:
+            self.log.error(f"  - {self.__cog_name__}: WebService is not running, /radio/presets not served.")
+            return
+        self.app = web_service.app
+        await self.bot.wait_until_ready()
+        if not self.app:
+            self.log.error(f"  - {self.__cog_name__}: WebService is not available, /radio/presets not served.")
+            return
+        self.register_routes()
+        self.request_presets()
+
+    def register_routes(self) -> None:
+        restapi_config = self.get_config(plugin_name='restapi')
+        prefix = restapi_config.get('prefix', '') if restapi_config else ''
+        if prefix and not prefix.startswith('/'):
+            prefix = '/' + prefix
+        verifier = ApiVerifier(ApiAuthPolicy.from_plugin_config(restapi_config), self.log)
+        router = make_router(self.presets, self.resolve_instance, verifier, prefix)
+        if self._included:
+            exclude_router(self.app, self._included)
+        self._included = include_router_counted(self.app, router)
 
     # -------------------------------------------------------------------------------- requests
 
