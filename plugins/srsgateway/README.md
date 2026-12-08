@@ -4,6 +4,8 @@ VEAF-specific plugin: it sends the mission's SRS messages to the VEAF SRS gatewa
 The gateway is a service that stays connected to the SRS servers; it speaks a text (text to speech) or plays a sound file on a frequency.
 Without this plugin, the VEAF scripts start `DCS-SR-ExternalAudio.exe` once per message.
 
+It also keeps the [radio channels the mission publishes](#the-missions-radio-channels) and serves them to a website on `GET /radio/presets`.
+
 ## The chain
 
 1. The mission (VEAF scripts, `veafRadio`) calls `dcsbot.sendBotTable` with `command = "srsSay"` or `"srsPlay"`.
@@ -73,6 +75,60 @@ Every error is logged once and the message is dropped; there is no second try.
 | No `url`, no key, no SRS port | `ERROR … no url configured` / `no api_key configured` / `no SRS port found` |
 
 The key never appears in the log.
+
+## The mission's radio channels
+
+A mission built with the VEAF scripts (`veafRadioPresets`) publishes its named radio plan: the channels of its `presets.yaml` (airfields, support, carriers, flights…), with their band.
+A website (the VEAF website's Radio page) offers them in a list, so a member tunes "Magic" instead of typing 282.2 AM.
+
+1. At start, the mission sends its whole list through `dcsbot.sendBotTable`; each list replaces the previous one.
+2. The plugin keeps it in memory, per instance; it forgets it when a mission loads and when the server stops. Nothing goes to disk.
+3. When the bot connects to a running server (a bot restart), it asks the mission for its list again with `radioPresetsRequest` (this plugin's `lua/commands.lua`). A mission without the module ignores it.
+
+```lua
+dcsbot.sendBotTable({
+  command = "radioPresets", seq = 7, theatre = "Caucasus",
+  presets = {
+    { side = "blue", kind = "support", name = "Magic", title = "Magic", freq = 282.2, mod = "AM" },
+    { side = "blue", kind = "airfield", name = "Batumi", title = "Batumi / 16X", freq = 260.0, mod = "AM" },
+  },
+})
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `seq` | integer | the mission's counter, +1 at each list |
+| `theatre` | string | the map |
+| `presets[].side` | `blue`, `red`, `neutral`, `all` (default `all`) | the camp the channel serves |
+| `presets[].kind` | `airfield`, `support`, `carrier`, `jtac`, `flight`, `beacon`, `other` (an unknown kind reads `other`) | the heading in the website's list |
+| `presets[].name` | string, 64 characters at most | the channel's short name |
+| `presets[].title` | string, 128 characters at most, optional (default `name`) | the kneeboard title, TACAN included |
+| `presets[].freq` | number, MHz, 1 to 1000 | |
+| `presets[].mod` | `AM` or `FM` (default `AM`) | |
+
+The names come from whoever built the mission: a channel without a name, with a frequency out of range, an unknown side or another modulation is dropped (one warning per list, with the count); texts lose their control characters.
+At most 500 channels are kept.
+
+### `GET /radio/presets`
+
+Parameter: `server_name`, the DCS server's name or its instance's name.
+The route uses the restapi prefix (`/serverapi/radio/presets` on the VEAF servers), the restapi key and the restapi levels; it is served only when the `restapi` plugin is in `opt_plugins`.
+Give it a level in `config/plugins/restapi.yaml`, never `none`:
+
+```yaml
+# config/plugins/restapi.yaml
+DEFAULT:
+  endpoints:
+    radio/presets:
+      security: {remote: api_key}
+```
+
+Answer: `{server_name, theatre, seq, age_seconds, presets}`, `presets` in the shape above.
+A known server whose mission sent nothing (a mission without the module, or not yet) answers 200 with `presets: []` and `seq: null`.
+An unknown server answers 404 `{"reason": "unknown_server", ...}`.
+On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/radio/presets` through to the bot.
+
+The `lua/commands.lua` of this plugin is copied into each DCS server when the server starts: a DCS server started before the plugin had it does not answer `radioPresetsRequest` until its next start (the mission's own sending at start is not affected).
 
 ## Configuration
 
