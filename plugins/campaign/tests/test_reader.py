@@ -261,6 +261,30 @@ def test_cavok_clouds_leave_without_a_base(view):
     assert reader.view_of(block, view)["zones"][0]["weather"] == {"clouds": {"coverage": "CAVOK"}}
 
 
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_mission_clouds_leave_in_every_view(view):
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    block["weather"] = {"clouds": {"coverage": "BKN", "base_ft": 7500, "newCloudSecret": 1}, "newWeatherSecret": 1}
+    assert reader.view_of(block, view)["weather"] == {"clouds": {"coverage": "BKN", "base_ft": 7500}}
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_mission_weather_without_clouds_or_not_a_table_stays_out(view):
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    block["weather"] = {"newWeatherSecret": 1}
+    assert reader.view_of(block, view)["weather"] == {}
+    block["weather"] = "x"
+    assert "weather" not in reader.view_of(block, view)
+    del block["weather"]
+    assert "weather" not in reader.view_of(block, view)
+
+
+def test_mission_clouds_stay_in_the_full_view():
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    block["weather"] = {"clouds": {"coverage": "CAVOK"}}
+    assert reader.view_of(block, "full")["weather"] == {"clouds": {"coverage": "CAVOK"}}
+
+
 # ----------------------------------------------------------------------- cache and fallbacks
 
 
