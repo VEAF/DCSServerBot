@@ -280,6 +280,9 @@ VIEWS = ("public", "advanced", "full")
 PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye",
                    "convoys", "players", "support", "sides")
 PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake")
+#: An airfield's weather as its ATIS gives it (VMCT writes it on airfield zones only); not a secret.
+PUBLIC_WEATHER_KEYS = ("qnh_hpa", "qnh_inhg", "qfe_hpa", "qfe_inhg", "temperature_c", "wind_from_true",
+                       "wind_from_mag", "wind_kt", "wind_mps", "calm")
 PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
 PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
 PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude")
@@ -305,6 +308,9 @@ def _public_zone(zone: dict[str, Any]) -> dict[str, Any]:
     capture = zone.get("capture")
     if isinstance(capture, dict) and "side" in capture:
         out["capture"] = {"side": capture["side"]}
+    weather = zone.get("weather")
+    if isinstance(weather, dict):
+        out["weather"] = {k: weather[k] for k in PUBLIC_WEATHER_KEYS if k in weather}
     return out
 
 
