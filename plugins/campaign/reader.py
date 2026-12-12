@@ -345,6 +345,13 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
     if "zones" in out:
         out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)] \
             if isinstance(out["zones"], list) else []
+    weather = block.get("weather")
+    if isinstance(weather, dict):
+        # the mission's clouds, base above SEA LEVEL (an airfield's are above the ground): the website's weather panel
+        out["weather"] = {}
+        clouds = weather.get("clouds")
+        if isinstance(clouds, dict):
+            out["weather"]["clouds"] = {k: clouds[k] for k in PUBLIC_CLOUDS_KEYS if k in clouds}
     if "territory" in out:
         out["territory"] = _pick_all(out["territory"], PUBLIC_TERRITORY_KEYS)
     if "convoys" in out:
