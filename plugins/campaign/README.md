@@ -62,7 +62,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
 | top level | `player_side` (always: `blue` or `red`), `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `supply` | the whole block (`player_side` as written, absent from older files) |
-| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side` | same as `public` | adds `garrison`, `structures`, `capture.seconds`, ... |
+| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side`, `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`) | same as `public` | adds `garrison`, `structures`, `capture.seconds`, ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
 | convoy | `side`, `from`, `to`, `units` | same | whole |
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
