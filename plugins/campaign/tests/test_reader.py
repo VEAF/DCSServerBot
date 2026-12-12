@@ -268,6 +268,22 @@ def test_mission_clouds_leave_in_every_view(view):
     assert reader.view_of(block, view)["weather"] == {"clouds": {"coverage": "BKN", "base_ft": 7500}}
 
 
+MISSION_WEATHER = {"qnh_hpa": 1016, "qnh_inhg": 30.0, "temperature_c": 15, "wind_from_true": 90, "wind_from_mag": 85,
+                   "wind_kt": 15, "wind_mps": 8, "calm": False, "visibility_m": 10000,
+                   "clouds": {"coverage": "FEW", "base_ft": 3000}}
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_mission_weather_leaves_in_every_view(view):
+    # FEAT-CAMPAIGN-SITAC-WEATHER 05: the panel's one source, the ATIS at sea level
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    weather = dict(MISSION_WEATHER, newWeatherSecret=1, qfe_hpa=1016, runway="09")
+    weather["clouds"] = dict(weather["clouds"], newCloudSecret=1)
+    block["weather"] = weather
+    # a key added later stays home; an airfield's QFE and runway mean nothing at sea level
+    assert reader.view_of(block, view)["weather"] == MISSION_WEATHER
+
+
 @pytest.mark.parametrize("view", ["public", "advanced"])
 def test_mission_weather_without_clouds_or_not_a_table_stays_out(view):
     block = reader.parse_state(text_of(FIXTURES / GOOD))

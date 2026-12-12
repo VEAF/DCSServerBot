@@ -285,6 +285,10 @@ PUBLIC_WEATHER_KEYS = ("qnh_hpa", "qnh_inhg", "qfe_hpa", "qfe_inhg", "temperatur
                        "wind_from_mag", "wind_kt", "wind_mps", "calm", "runway")
 #: The clouds of an airfield's weather, as its ATIS gives them: ``coverage`` (FEW, SCT, BKN, OVC or CAVOK) and ``base_ft`` (AGL).
 PUBLIC_CLOUDS_KEYS = ("coverage", "base_ft")
+#: The mission's weather, the ATIS at a point at sea level (VMCT ``veafWeather.sitacMissionWeather``): the website's
+#: weather panel reads it alone. Its ``clouds`` take ``PUBLIC_CLOUDS_KEYS``, the base above SEA LEVEL.
+PUBLIC_MISSION_WEATHER_KEYS = ("qnh_hpa", "qnh_inhg", "temperature_c", "wind_from_true", "wind_from_mag", "wind_kt",
+                               "wind_mps", "calm", "visibility_m")
 PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
 PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
 PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude")
@@ -347,8 +351,9 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
             if isinstance(out["zones"], list) else []
     weather = block.get("weather")
     if isinstance(weather, dict):
-        # the mission's clouds, base above SEA LEVEL (an airfield's are above the ground): the website's weather panel
-        out["weather"] = {}
+        # the mission's weather at sea level, clouds base above SEA LEVEL (an airfield's are above the ground): the
+        # website's weather panel
+        out["weather"] = {k: weather[k] for k in PUBLIC_MISSION_WEATHER_KEYS if k in weather}
         clouds = weather.get("clouds")
         if isinstance(clouds, dict):
             out["weather"]["clouds"] = {k: clouds[k] for k in PUBLIC_CLOUDS_KEYS if k in clouds}
