@@ -232,16 +232,33 @@ def test_public_view_drops_the_live_intelligence():
 
 
 AIRFIELD_WEATHER = {"qnh_hpa": 1016, "qnh_inhg": 30.0, "qfe_hpa": 970, "qfe_inhg": 28.64, "temperature_c": 15,
-                    "wind_from_true": 90, "wind_from_mag": 85, "wind_kt": 15, "wind_mps": 8, "calm": False}
+                    "wind_from_true": 90, "wind_from_mag": 85, "wind_kt": 15, "wind_mps": 8, "calm": False,
+                    "runway": "09", "clouds": {"coverage": "BKN", "base_ft": 3000}}
 
 
 @pytest.mark.parametrize("view", ["public", "advanced"])
 def test_airfield_weather_leaves_in_every_view(view):
     block = reader.parse_state(text_of(FIXTURES / GOOD))
-    block["zones"][0]["weather"] = dict(AIRFIELD_WEATHER, newWeatherSecret=1)
+    weather = dict(AIRFIELD_WEATHER, newWeatherSecret=1)
+    weather["clouds"] = dict(weather["clouds"], newCloudSecret=1)
+    block["zones"][0]["weather"] = weather
     zones = reader.view_of(block, view)["zones"]
     assert zones[0]["weather"] == AIRFIELD_WEATHER  # a key added to the weather later stays home
     assert "weather" not in zones[1]  # a zone without weather (a town, a FARP) gets none
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_airfield_weather_without_runway_or_clouds_stays_without(view):
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    block["zones"][0]["weather"] = {"qnh_hpa": 1016}
+    assert reader.view_of(block, view)["zones"][0]["weather"] == {"qnh_hpa": 1016}
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_cavok_clouds_leave_without_a_base(view):
+    block = reader.parse_state(text_of(FIXTURES / GOOD))
+    block["zones"][0]["weather"] = {"clouds": {"coverage": "CAVOK"}}
+    assert reader.view_of(block, view)["zones"][0]["weather"] == {"clouds": {"coverage": "CAVOK"}}
 
 
 # ----------------------------------------------------------------------- cache and fallbacks
