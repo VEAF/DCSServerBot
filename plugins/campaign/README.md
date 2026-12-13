@@ -1,5 +1,6 @@
 # Plugin Campaign
 Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk, and the [live feed](#the-live-feed) a game master asks for.
+It also keeps a [history of the saves](#the-save-history) off the DCS server, and restores a copy on request.
 
 A persistent campaign saves itself to `<missions_dir>\Saves\<folder>\persistent.state`, a Lua data literal; newer builds write it in turn to two slots, `persistent.state` and `persistent.state.b` (see [How it reads](#how-it-reads)).
 Its `sitac` block holds what a map needs.
@@ -28,6 +29,8 @@ DEFAULT:
       security: {remote: api_key}
     campaign/live:
       security: {remote: api_key}
+    campaign/history/restore:
+      security: {remote: api_key}
 ```
 Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes. `enabled: false` under an endpoint removes the route, as for the other restapi routes.
 
@@ -38,6 +41,10 @@ The plugin has its own optional `config/plugins/campaign.yaml` (see [samples/plu
 | `instances` | all | Search only these instances. |
 | `folders_exclude` | none | Regex; a `Saves` sub-folder whose name matches is not a campaign (backup folders such as `Northern Syria.before-reset-20261118` are otherwise listed). |
 | `stale_seconds` | 600 | A file older than this, while its server runs, is served with `stale: true`. |
+| `history.directory` | none | Folder of the [save history](#the-save-history), one sub-folder per campaign. Without it, no copy and no restore. |
+| `history.guard_frequencies` | `243.0,121.5` | Frequencies (MHz, AM) an admin's restore warning is spoken on. |
+| `history.warn_message` | an English sentence | The restore warning; `{time}` is the time left. |
+| `history.discord_channel` | the server's events channel | The Discord channel of the restore warning. |
 
 ## Routes
 The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`.
@@ -116,6 +123,40 @@ A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
 The live tables are the `full` view's: every unit, whatever its `detected` tag.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
+## The save history
+Every 30 seconds the plugin reads each campaign (a `stat` when nothing changed) and, when the save served is new, writes a compressed copy of it to `history.directory`, with a JSON summary:
+
+```
+<directory>\<instance>@<folder>\copies\<stamp>.state.gz + <stamp>.json
+<directory>\<instance>@<folder>\before-restore\<stamp>.state.gz + <stamp>.json
+<directory>\<instance>@<folder>\restores.jsonl
+```
+
+`<stamp>` is the save time, UTC (`20261213T101500Z`).
+A save that holds the same as the newest copy (its `seq` and keyword aside) is not copied again; a paused server writes nothing, so nothing is copied.
+
+**Tiers.** After each copy the copies are thinned out: the newest copy of each 6-minute slot over the 10 latest slots (the last hour), of each hour over the 12 latest hours (11 copies: the current hour is in the first tier), of each day over the 30 latest days.
+About 51 copies per campaign.
+
+**Summary** (`<stamp>.json`): `saved_at`, `mission_time` (the block's `updated`), `campaign`, `theatre`, `seq`, `sha256` (of the content), `size`, zones per owner and each zone's owner, each side's `resources`, `stock` and `credits`, units per side, and `since_previous`: the zones that changed hands and the units lost since the previous copy.
+
+**Share out of reach.** One warning per campaign, and the copy of that save is lost; the next save is tried again. The campaign is never slowed down.
+
+The folder must never be served publicly: a save shows every unit of both sides.
+For a network share, give its UNC path and keep its credential in the Windows credential store of the bot's account (`cmdkey`), never in a configuration file.
+
+### `POST /campaign/history/restore`
+Query: `key`, `copy` (`copies/<stamp>` or `before-restore/<stamp>`), `role` (`game_master` or `admin`), `by` (who asked, logged), `warn` (default false), `delay` (seconds, default 120, 0 to 900).
+The website decides who is a game master or an admin; the bot trusts it like it trusts the view it asks for.
+
+1. Refused when the role is unknown (403 `forbidden`), the copy unknown (404 `unknown_copy`), a restore of the campaign already runs (409 `restore_running`), or a **game master** asks while a player is connected (409 `players_connected`). An admin goes ahead with players.
+2. Answer 202 `{"status": "scheduled"}`; the rest runs in the background.
+3. An admin with `warn`: a DCS text to all and the same text on the guard (through the `srsgateway` plugin) at once and every 30 seconds, a Discord message once; then the restore after `delay`.
+4. The present save is copied to `before-restore` (the last 5 kept), the mission stopped, the copy written into **both** slots (the reload cannot pick the other one) and the legacy `.tmp` removed, the cache dropped, the mission started.
+5. Each restore writes `restores.jsonl` lines: `scheduled`, then `done` or `failed` with the step that failed. Who, when, which copy, role, warned or not, players connected, the before-restore copy.
+
+A failure at any step leaves the before-restore copy, and both slots whole (each is written to a `.part` file then renamed).
+
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.
 
@@ -130,13 +171,15 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | No state file at all | 503 `state_missing`, `Retry-After: 5` |
 | Server stopped | 200, the last save, `stale: true` (a stopped server is a normal state of a campaign) |
 | File older than `stale_seconds` while the server runs | 200, `stale: true`, `age_seconds` |
+| Restore with no `history.directory` | 503 `history_disabled` |
+| Restore on a campaign whose server this node does not run | 409 `server_unknown` |
 
 ## How it reads
 * Files are found from `node.instances`: `<instance.missions_dir>\Saves\<folder>\persistent.state`. A folder is a campaign when that file, its second slot `persistent.state.b`, or its `.tmp`, carries the `["sitac"]=` marker.
 * **Two slots.** The campaign writes its save a batch per tick, in turn into `persistent.state` and `persistent.state.b`, always into the older one. A slot opens with its save number, `return {["seq"]=<seq>,...`, and is **whole** only when its last line is the Lua comment `-- VEAF-STATE-COMPLETE <seq>` with the same number. The reader serves the whole slot with the highest `seq`; a slot being written (or cut by a crash) is never parsed nor served.
 * **Legacy file.** When no slot is whole: `persistent.state` if it is a whole legacy file (neither `seq` nor keyword, campaign builds before the slots); otherwise `persistent.state.tmp` if it is a whole legacy file (the complete copy those builds wrote first), **whatever `persistent.state` holds**, a cut slot included. This is the campaign's own reload order, so the bot and the campaign agree on which file is the state.
 * **Last whole copy.** With nothing whole on disk, the last whole block read is served, with `stale: true`.
-* A request stats each file and reads and parses one again only when its `(mtime_ns, size)` changed. The parse runs in a thread, under one lock per campaign, so ten simultaneous requests parse once. Only the converted `sitac` blocks are kept (one per whole file), never the whole file.
+* A request stats each file and reads and parses one again only when its `(mtime_ns, size)` changed. The parse runs in a thread, under one lock per campaign, so ten simultaneous requests parse once. The converted `sitac` block of each whole file is kept, with its text for the [save history](#the-save-history).
 * `updated_at` (list and sitac) is the time of the file served, not of a slot being written.
 * The Lua runs with an empty environment (`load(code, name, "t", {})`): a data literal can call nothing.
 * Only the instances of the local node are searched.
