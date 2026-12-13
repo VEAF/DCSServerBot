@@ -106,6 +106,7 @@ def test_a_copy_is_compressed_with_its_summary(store):
     folder = store.root / KEY / "copies"
     copy_id = history.stamp(T0)
     assert gzip.decompress((folder / f"{copy_id}.state.gz").read_bytes()).decode("utf-8") == text
+    assert json.loads(gzip.decompress((folder / f"{copy_id}.sitac.json.gz").read_bytes())) == block_of(text)
     on_disk = json.loads((folder / f"{copy_id}.json").read_text(encoding="utf-8"))
     assert on_disk == summary
     assert summary["id"] == copy_id
@@ -156,7 +157,7 @@ def test_copies_are_thinned_after_each_copy(store):
     folder = store.root / KEY / "copies"
     # every copy file has its summary, and nothing else is left
     assert sorted(p.name for p in folder.iterdir()) == sorted(
-        [f"{i}.state.gz" for i in ids] + [f"{i}.json" for i in ids])
+        [f"{i}{suffix}" for i in ids for suffix in history.COPY_SUFFIXES])
 
 
 def test_an_unreachable_share_raises_oserror_and_leaves_nothing_half_written(tmp_path):

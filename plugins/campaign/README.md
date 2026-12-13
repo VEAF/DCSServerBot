@@ -127,8 +127,8 @@ On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campai
 Every 30 seconds the plugin reads each campaign (a `stat` when nothing changed) and, when the save served is new, writes a compressed copy of it to `history.directory`, with a JSON summary:
 
 ```
-<directory>\<instance>@<folder>\copies\<stamp>.state.gz + <stamp>.json
-<directory>\<instance>@<folder>\before-restore\<stamp>.state.gz + <stamp>.json
+<directory>\<instance>@<folder>\copies\<stamp>.state.gz + <stamp>.sitac.json.gz + <stamp>.json
+<directory>\<instance>@<folder>\before-restore\<stamp>.state.gz + <stamp>.sitac.json.gz + <stamp>.json
 <directory>\<instance>@<folder>\restores.jsonl
 ```
 

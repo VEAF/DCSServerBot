@@ -8,9 +8,12 @@ of each day over the last 30 days (30).  A restore writes a copy back into both 
 
 Layout under the root, one folder per campaign key::
 
-    <key>/copies/<stamp>.state.gz + <stamp>.json
-    <key>/before-restore/<stamp>.state.gz + <stamp>.json
+    <key>/copies/<stamp>.state.gz + <stamp>.sitac.json.gz + <stamp>.json
+    <key>/before-restore/<stamp>.state.gz + <stamp>.sitac.json.gz + <stamp>.json
     <key>/restores.jsonl            (one JSON line per restore step: scheduled, done, failed)
+
+``<stamp>.sitac.json.gz`` is the copy's ``sitac`` block as JSON (all of it, the game master's view): a website draws
+the copy's map from it without reading Lua.
 
 Like ``reader``, this module is pure: plain paths and callbacks, no Discord and no bot object.
 """
@@ -39,6 +42,8 @@ WARN_EVERY = 30
 DEFAULT_DELAY = 120
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 _STAMP = re.compile(r"\A\d{8}T\d{6}Z\Z")
+#: the files of one copy, the summary last (a copy is listed only once its summary is there)
+COPY_SUFFIXES = (".state.gz", ".sitac.json.gz", ".json")
 
 
 @dataclass(frozen=True)
@@ -192,9 +197,11 @@ class HistoryStore:
             raise ValueError(f"not a copy id: {copy_id!r}")
         return self.campaign_dir(key) / parts[0] / parts[1], parts[0]
 
-    def _write(self, folder: Path, copy_id: str, text: str, summary: dict[str, Any]) -> None:
+    def _write(self, folder: Path, copy_id: str, text: str, block: dict[str, Any], summary: dict[str, Any]) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         _write_atomic(folder / f"{copy_id}.state.gz", gzip.compress(text.encode("utf-8"), mtime=0))
+        _write_atomic(folder / f"{copy_id}.sitac.json.gz",
+                      gzip.compress(json.dumps(block, ensure_ascii=False).encode("utf-8"), mtime=0))
         # the summary last: a copy is listed only once its state is whole
         _write_atomic(folder / f"{copy_id}.json", json.dumps(summary, ensure_ascii=False, indent=1).encode("utf-8"))
 
@@ -230,7 +237,7 @@ class HistoryStore:
             return None
         copy_id = stamp(saved_at)
         summary = summarize(block, text, copy_id=copy_id, kind="copy", saved_at=saved_at, previous=previous)
-        self._write(folder, copy_id, text, summary)
+        self._write(folder, copy_id, text, block, summary)
         self.thin(key, now)
         return summary
 
@@ -243,7 +250,7 @@ class HistoryStore:
         kept = keep({parse_stamp(i) for i in ids}, now)
         removed = sorted(i for i in ids if parse_stamp(i) not in kept)
         for copy_id in removed:
-            for suffix in (".json", ".state.gz", ".state.gz.part", ".json.part"):
+            for suffix in COPY_SUFFIXES + tuple(f"{x}.part" for x in COPY_SUFFIXES):
                 (folder / f"{copy_id}{suffix}").unlink(missing_ok=True)
         return removed
 
@@ -253,11 +260,11 @@ class HistoryStore:
         folder = self.campaign_dir(key) / BEFORE_RESTORE
         copy_id = stamp(now)
         summary = summarize(block, text, copy_id=copy_id, kind="before-restore", saved_at=now, previous=None)
-        self._write(folder, copy_id, text, summary)
+        self._write(folder, copy_id, text, block, summary)
         ids = sorted({p.name.split(".")[0] for p in folder.iterdir() if _STAMP.match(p.name.split(".")[0])},
                      reverse=True)
         for old in ids[keep_last:]:
-            for suffix in (".json", ".state.gz", ".state.gz.part", ".json.part"):
+            for suffix in COPY_SUFFIXES + tuple(f"{x}.part" for x in COPY_SUFFIXES):
                 (folder / f"{old}{suffix}").unlink(missing_ok=True)
         return summary
 
