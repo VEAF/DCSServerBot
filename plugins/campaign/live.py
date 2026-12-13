@@ -4,7 +4,8 @@ The mission (VEAF scripts, ``veafCampaign``) sends nothing until the bot opens a
 forwarded to ``veafCampaign.realtimeLease(seconds)``).  While the lease runs it sends, through
 ``dcsbot.sendBotTable``:
 
-- ``campaignLivePlayers``: ``{time, players}``, the players' aircraft, every second by default;
+- ``campaignLivePlayers``: ``{time, players, aircraft}``, the players' aircraft and the enemy AI aircraft in flight,
+  every second by default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
   pass is complete when its ``last`` batch arrives, and only complete passes are served;
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
@@ -28,6 +29,8 @@ class _Feed:
     lease_seconds: float = DEFAULT_LEASE_SECONDS
     players: list[Any] = field(default_factory=list)
     players_at: float | None = None
+    #: the enemy AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``)
+    aircraft: list[Any] = field(default_factory=list)
     units: list[Any] = field(default_factory=list)
     units_at: float | None = None
     units_pass: int | None = None
@@ -73,6 +76,8 @@ class LiveFeed:
         players = data.get("players")
         feed = self._feed(instance)
         feed.players = players if isinstance(players, list) else []
+        aircraft = data.get("aircraft")
+        feed.aircraft = aircraft if isinstance(aircraft, list) else []
         feed.players_at = self._clock()
 
     def on_units(self, instance: str, data: dict[str, Any]) -> None:
@@ -116,6 +121,7 @@ class LiveFeed:
         return {
             "lease_seconds_left": round(feed.lease_until - now, 1) if leased and feed.lease_until else 0,
             "players": feed.players if players_fresh else [],
+            "aircraft": feed.aircraft if players_fresh else [],
             "players_age_seconds": age(feed.players_at) if players_fresh else None,
             "units": feed.units if units_fresh else [],
             "units_age_seconds": age(feed.units_at) if units_fresh else None,

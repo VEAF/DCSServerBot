@@ -68,7 +68,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits` | same | both sides, whole |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route` (the `detected` tag does not leave) | every unit, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s) (the `detected` tag does not leave) | every unit, whole, tagged |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
@@ -91,7 +91,7 @@ The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-To
 1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
 2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafCampaign.realtimeLease(seconds)` in the mission environment.
 3. While the lease runs, the mission sends through `dcsbot.sendBotTable`, and this plugin's listener keeps in memory (never on disk) the last table of each:
-   - `campaignLivePlayers` `{time, players}`: the players' aircraft, every second by default, in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees from the map's north) and `speed` (m/s);
+   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees from the map's north) and `speed` (m/s);
    - `campaignLiveUnits` `{time, pass, first, count, total, last, units}`: the ground units, every 3 s by default, a batch at a time, in the `units` shape of the `sitac` block plus `name`. The units of a pass are served once its `last` batch is in; a pass cut short is dropped.
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
@@ -107,8 +107,8 @@ Answer: `{key, lease_seconds}`.
 
 ### `GET /campaign/live`
 Parameters: the campaign, as above.
-Answer: `{key, lease_seconds_left, players, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
-`players` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
+Answer: `{key, lease_seconds_left, players, aircraft, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
+`players`, `aircraft` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
 
 **Game master only.** The website calls both routes only for a game master; as for the views, the bot trusts it and checks nothing more than the key.

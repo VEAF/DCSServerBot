@@ -251,10 +251,20 @@ def test_the_live_route_serves_what_arrived_during_the_lease(client, service):
     assert body["lease_seconds_left"] == 60
 
 
+def test_the_enemy_aircraft_travel_with_the_players(client, service):
+    lease(client)
+    plane = {"name": "CAP-1", "side": "red", "kind": "aircraft", "type": "MiG-29A", "group": "CAP", "heading": 270}
+    service.feed.on_players("inst1", {"players": [player()], "aircraft": [plane]})
+    body = client.get("/serverapi/campaign/live", params={"key": CAMPAIGN}, headers=HEAD).json()
+    assert body["aircraft"] == [plane]
+    service.feed.on_players("inst1", {"players": [player()]})  # a table with none: the last ones are forgotten
+    assert client.get("/serverapi/campaign/live", params={"key": CAMPAIGN}, headers=HEAD).json()["aircraft"] == []
+
+
 def test_the_live_route_is_empty_without_a_lease(client, service):
     service.feed.on_players("inst1", {"players": [player()]})
     body = client.get("/serverapi/campaign/live", params={"key": CAMPAIGN}, headers=HEAD).json()
-    assert body["players"] == [] and body["units"] == []
+    assert body["players"] == [] and body["units"] == [] and body["aircraft"] == []
 
 
 @pytest.mark.parametrize("path", ["/serverapi/campaign/live", "/serverapi/campaign/live/lease"])

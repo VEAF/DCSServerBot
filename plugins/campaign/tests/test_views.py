@@ -101,6 +101,24 @@ def test_advanced_drops_undetected_red_units_and_the_tag():
     assert "red hidden" not in str(out)
 
 
+def aircraft(group, detected):
+    return {"side": "red", "kind": "aircraft", "type": "MiG-29A", "role": "fighter", "group": group, "lat": 36.4,
+            "lon": 37.1, "mgrs": "37SBV1234", "altitude": 7000, "heading": 270, "speed": 250, "detected": detected,
+            "secret": 1}
+
+
+def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_in_public():
+    block = new_block()
+    block["units"] += [aircraft("CAP seen", True), aircraft("CAP hidden", False)]
+    assert groups(reader.view_of(block, "full")["units"])[-2:] == ["CAP seen", "CAP hidden"]
+    out = reader.advanced_view(block)["units"]
+    assert groups(out)[-1] == "CAP seen" and "CAP hidden" not in groups(out)
+    seen = out[-1]
+    assert (seen["altitude"], seen["heading"], seen["speed"], seen["kind"]) == (7000, 270, 250, "aircraft")
+    assert "detected" not in seen and "secret" not in seen
+    assert "units" not in reader.public_view(block)
+
+
 def test_advanced_has_the_blue_supply_only():
     out = reader.advanced_view(new_block())
     assert set(out["supply"]) == {"blue"} and out["supply"]["blue"] == new_block()["supply"]["blue"]
