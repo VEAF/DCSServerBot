@@ -216,7 +216,7 @@ class CampaignService:
             raise reader.CampaignError(409, "server_unknown", "the campaign's server is not known to this node")
         request = history.RestoreRequest(found.key, copy_id, role, by, warn=warn, delay=delay)
         try:
-            history.check(store, request, ops.players())
+            await asyncio.to_thread(history.check, store, request, ops.players())
         except history.RestoreRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
         try:

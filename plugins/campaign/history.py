@@ -19,6 +19,7 @@ Like ``reader``, this module is pure: plain paths and callbacks, no Discord and 
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -350,17 +351,20 @@ async def restore(store: HistoryStore, request: RestoreRequest, *, state_path: P
                   sleep: Callable[[float], Awaitable[None]], now: Callable[[], float]) -> dict[str, Any]:
     """Restore a copy: warn (an admin's option), keep the present, stop the mission, write both slots, start it.
 
+    Every file access runs in a worker thread: the history folder may be a network share that hangs, and the
+    bot's event loop must not hang with it.
+
     Raises:
         RestoreRefused: before anything is done (see ``check``).
         Exception: whatever a step raised; logged as ``failed`` with the step, the before-restore copy kept.
     """
     count = players()
-    check(store, request, count)
-    chosen = store.read_copy(request.key, request.copy_id)
+    await asyncio.to_thread(check, store, request, count)
+    chosen = await asyncio.to_thread(store.read_copy, request.key, request.copy_id)
     warned = request.role == "admin" and request.warn
     entry = {"at": reader.iso_utc(now()), "by": request.by, "role": request.role, "copy": request.copy_id,
              "warned": warned, "players": count, "delay": request.delay if warned else 0}
-    store.log_restore(request.key, {**entry, "status": "scheduled"})
+    await asyncio.to_thread(store.log_restore, request.key, {**entry, "status": "scheduled"})
     step = "warn"
     try:
         if warned:
@@ -375,20 +379,22 @@ async def restore(store: HistoryStore, request: RestoreRequest, *, state_path: P
         step = "before_restore"
         before_id = None
         if current_text is not None and current_block is not None:
-            before_id = f"{BEFORE_RESTORE}/{store.save_before_restore(request.key, current_text, current_block, now=now())['id']}"
+            saved = await asyncio.to_thread(store.save_before_restore, request.key, current_text, current_block,
+                                            now=now())
+            before_id = f"{BEFORE_RESTORE}/{saved['id']}"
         entry["before_restore"] = before_id
         step = "stop"
         await stop()
         step = "write"
-        write_slots(state_path, chosen)
+        await asyncio.to_thread(write_slots, state_path, chosen)
         step = "drop_cache"
         drop_cache()
         step = "start"
         await start()
     except Exception as error:
-        store.log_restore(request.key, {**entry, "at": reader.iso_utc(now()), "status": "failed", "step": step,
-                                        "error": str(error)})
+        await asyncio.to_thread(store.log_restore, request.key, {**entry, "at": reader.iso_utc(now()),
+                                                                 "status": "failed", "step": step, "error": str(error)})
         raise
     done = {**entry, "at": reader.iso_utc(now()), "status": "done"}
-    store.log_restore(request.key, done)
+    await asyncio.to_thread(store.log_restore, request.key, done)
     return done

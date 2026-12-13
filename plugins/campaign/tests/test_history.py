@@ -272,6 +272,31 @@ def test_a_restore_writes_the_copy_into_both_slots_after_a_before_restore_copy(s
     assert log[-1]["before_restore"] == f"before-restore/{before[0]['id']}"
 
 
+def test_a_restore_touches_the_history_folder_off_the_event_loop(store, campaign, monkeypatch):
+    """The folder may be a share that hangs: every file access of a restore runs in a worker thread."""
+    import threading
+    state_path, present, _ = campaign
+    loop_thread = threading.get_ident()
+    seen = []
+    for name in ("has_copy", "read_copy", "log_restore", "save_before_restore"):
+        original = getattr(store, name)
+
+        def spy(*args, _original=original, _name=name, **kwargs):
+            seen.append((_name, threading.get_ident() != loop_thread))
+            return _original(*args, **kwargs)
+        monkeypatch.setattr(store, name, spy)
+    original_write = history.write_slots
+
+    def write_spy(*args):
+        seen.append(("write_slots", threading.get_ident() != loop_thread))
+        return original_write(*args)
+    monkeypatch.setattr(history, "write_slots", write_spy)
+    run_restore(store, state_path, present, FakeServer(state_path), request())
+    assert {name for name, _ in seen} == {"has_copy", "read_copy", "log_restore", "save_before_restore",
+                                          "write_slots"}
+    assert all(off_loop for _, off_loop in seen), seen
+
+
 def test_a_game_master_cannot_restore_while_a_player_is_connected(store, campaign):
     state_path, present, _ = campaign
     server = FakeServer(state_path, players=1)
