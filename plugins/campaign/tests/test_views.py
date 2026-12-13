@@ -119,6 +119,49 @@ def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_i
     assert "units" not in reader.public_view(block)
 
 
+def loss(side, group, detected, **extra):
+    out = {"side": side, "kind": "garrison", "type": "T-72B", "role": "heavy_armor", "group": group, "lat": 36.4,
+           "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo", "at": 4810.5, "by": "Zip", "detected": detected}
+    out.update(extra)
+    return out
+
+
+def test_losses_are_all_in_full_ours_and_the_detected_ones_in_advanced_and_none_in_public():
+    block = new_block()
+    block["losses"] = [loss("blue", "blue lost", True), loss("red", "red seen dead", True),
+                       loss("red", "red hidden dead", False), loss("red", "red untagged dead", None)]
+    del block["losses"][3]["detected"]
+    assert groups(reader.view_of(block, "full")["losses"]) == [
+        "blue lost", "red seen dead", "red hidden dead", "red untagged dead"]
+    assert reader.view_of(block, "full")["losses"][2]["detected"] is False
+    out = reader.advanced_view(block)["losses"]
+    assert groups(out) == ["blue lost", "red seen dead"]
+    assert all("detected" not in entry for entry in out)
+    assert "losses" not in reader.public_view(block)
+
+
+def test_advanced_losses_are_a_whitelist():
+    block = new_block()
+    block["losses"] = [loss("red", "red seen dead", True, secret=1, name="Aleppo garrison #1")]
+    out = reader.advanced_view(block)["losses"]
+    assert out == [{"side": "red", "kind": "garrison", "type": "T-72B", "role": "heavy_armor",
+                    "group": "red seen dead", "lat": 36.4, "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo",
+                    "at": 4810.5, "by": "Zip"}]
+
+
+def test_red_campaign_advanced_losses_keep_red_and_detected_blue():
+    block = new_block()
+    block["player_side"] = "red"
+    block["losses"] = [loss("red", "red lost", True), loss("blue", "blue seen dead", True),
+                       loss("blue", "blue hidden dead", False)]
+    assert groups(reader.advanced_view(block)["losses"]) == ["red lost", "blue seen dead"]
+
+
+def test_odd_losses_break_no_view():
+    assert reader.advanced_view({"losses": "x"})["losses"] == []
+    assert reader.advanced_view({"losses": [1, {"side": "blue"}]})["losses"] == [{"side": "blue"}]
+
+
 def test_advanced_has_the_blue_supply_only():
     out = reader.advanced_view(new_block())
     assert set(out["supply"]) == {"blue"} and out["supply"]["blue"] == new_block()["supply"]["blue"]

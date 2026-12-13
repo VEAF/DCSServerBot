@@ -390,6 +390,9 @@ ADVANCED_SUPPLY_KEYS = ("stock", "per_hour")
 ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
 ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
+#: The keys the advanced view lets through per destroyed unit (``losses``, FEAT-CAMPAIGN-SITAC-LOSSES): a unit's, plus
+#: ``at`` (the simulation time of the loss) and ``by`` (a player's name, or ``ai``). ``detected`` decides, as for units.
+ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "by")
 
 
 def _path(value: Any) -> list[Any]:
@@ -405,14 +408,18 @@ def _pick_with_path(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return out
 
 
-def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
-    """The units an advanced pilot knows: the players' side ones, and the others that are detected; the tag is dropped.
+def _known(entries: Any, own: str) -> list[dict[str, Any]]:
+    """The entries an advanced pilot knows: the players' side ones, and the others that are detected.
 
-    A unit of another side with no ``detected`` tag is treated as not detected (the safe reading).
+    An entry of another side with no ``detected`` tag is treated as not detected (the safe reading).
     """
-    known = [u for u in units if isinstance(u, dict) and (u.get("side") == own or u.get("detected") is True)] \
-        if isinstance(units, list) else []
-    return _pick_with_path(known, ADVANCED_UNIT_KEYS)
+    return [u for u in entries if isinstance(u, dict) and (u.get("side") == own or u.get("detected") is True)] \
+        if isinstance(entries, list) else []
+
+
+def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
+    """The units an advanced pilot knows (``_known``); the tag is dropped."""
+    return _pick_with_path(_known(units, own), ADVANCED_UNIT_KEYS)
 
 
 def _advanced_zones(zones: list[dict[str, Any]], source: Any) -> None:
@@ -438,7 +445,7 @@ def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
 
 
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The public view, plus the detected units, the players' side part of the supply (both optional), and the
+    """The public view, plus the detected units and losses, the players' side part of the supply (both optional), and the
     intelligence on zones and convoys.
 
     A whitelist like the public view: a key VMCT adds later to a unit or to the supply stays out until listed.
@@ -451,6 +458,8 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
         out["convoys"] = _pick_with_path(block["convoys"], PUBLIC_CONVOY_KEYS + ADVANCED_CONVOY_KEYS)
     if "units" in block:
         out["units"] = _advanced_units(block["units"], own)
+    if "losses" in block:
+        out["losses"] = _pick_all(_known(block["losses"], own), ADVANCED_LOSS_KEYS)
     supply = block.get("supply")
     if isinstance(supply, dict) and isinstance(supply.get(own), dict):
         out["supply"] = {own: _advanced_supply(supply[own])}
