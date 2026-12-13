@@ -330,6 +330,51 @@ def test_absent_keys_break_no_view():
         "player_side": "blue", "units": [{"side": "blue"}]}
 
 
+def timers_block(player_side="blue"):
+    """The block with the timers VMCT writes on a zone (FEAT-CAMPAIGN-REX-FEEDBACK-2026-12-12 08)."""
+    block = new_block()
+    block["player_side"] = player_side
+    zone = block["zones"][0]
+    zone.update({
+        "capture_ends": 4120.5, "rebuilt_at": 6400, "rebuild_kind": "depot",
+        "assaults": [{"side": "blue", "from": "Minakh", "at": 4600, "secret": 1},
+                     {"side": "red", "from": "Aleppo", "at": 4300}],
+        "bans": [{"kind": "assault", "side": "red", "ends": 7600}],
+    })
+    return block
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_every_view_keeps_the_capture_and_rebuild_timers_and_the_players_assaults(view):
+    zone = reader.view_of(timers_block(), view)["zones"][0]
+    assert zone["capture_ends"] == 4120.5
+    assert zone["rebuilt_at"] == 6400 and zone["rebuild_kind"] == "depot"
+    # the players' side assault only, whitelisted; the enemy's leaves once its convoy is on the road
+    assert zone["assaults"] == [{"side": "blue", "from": "Minakh", "at": 4600}]
+    assert "bans" not in zone
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_a_red_campaign_keeps_the_red_assaults(view):
+    zone = reader.view_of(timers_block("red"), view)["zones"][0]
+    assert zone["assaults"] == [{"side": "red", "from": "Aleppo", "at": 4300}]
+
+
+def test_no_assault_of_the_players_side_leaves_no_assaults_key():
+    block = timers_block()
+    block["zones"][0]["assaults"] = [{"side": "red", "from": "Aleppo", "at": 4300}, "odd"]
+    for view in ("public", "advanced"):
+        assert "assaults" not in reader.view_of(block, view)["zones"][0]
+    block["zones"][0]["assaults"] = "odd"
+    assert "assaults" not in reader.public_view(block)["zones"][0]
+
+
+def test_full_keeps_every_assault_and_the_bans():
+    zone = reader.view_of(timers_block(), "full")["zones"][0]
+    assert [a["side"] for a in zone["assaults"]] == ["blue", "red"]
+    assert zone["bans"] == [{"kind": "assault", "side": "red", "ends": 7600}]
+
+
 def test_public_whitelist_holds_for_new_fields_in_nested_entries():
     block = new_block()
     block["players"][0]["secret"] = 1

@@ -279,7 +279,14 @@ VIEWS = ("public", "advanced", "full")
 #: The keys the public view lets through; anything else in the block is dropped by default (whitelist).
 PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye",
                    "convoys", "players", "support", "sides")
-PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake")
+PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake",
+                    # the end of a capture and of a depot or factory rebuild, in mission time like ``updated``
+                    # (FEAT-CAMPAIGN-REX-FEEDBACK-2026-12-12 08): both sides are told of them
+                    "capture_ends", "rebuilt_at", "rebuild_kind")
+#: An assault convoy announced on a zone, ``at`` the mission time it leaves: the public and advanced views keep the
+#: players' side ones only (the other side learns of a convoy once it is on the road); a zone's ``bans`` are the game
+#: master's and are never listed.
+PUBLIC_ASSAULT_KEYS = ("side", "from", "at")
 #: An airfield's weather as its ATIS gives it (VMCT writes it on airfield zones only); not a secret.
 PUBLIC_WEATHER_KEYS = ("qnh_hpa", "qnh_inhg", "qfe_hpa", "qfe_inhg", "temperature_c", "wind_from_true",
                        "wind_from_mag", "wind_kt", "wind_mps", "calm", "runway")
@@ -309,8 +316,12 @@ def player_side_of(block: dict[str, Any]) -> str:
     return side if isinstance(side, str) and side in PLAYER_SIDES else DEFAULT_PLAYER_SIDE
 
 
-def _public_zone(zone: dict[str, Any]) -> dict[str, Any]:
+def _public_zone(zone: dict[str, Any], own: str) -> dict[str, Any]:
     out = {k: zone[k] for k in PUBLIC_ZONE_KEYS if k in zone}
+    assaults = zone.get("assaults")
+    mine = [a for a in assaults if isinstance(a, dict) and a.get("side") == own] if isinstance(assaults, list) else []
+    if mine:
+        out["assaults"] = _pick_all(mine, PUBLIC_ASSAULT_KEYS)
     capture = zone.get("capture")
     if isinstance(capture, dict) and "side" in capture:
         out["capture"] = {"side": capture["side"]}
@@ -347,7 +358,7 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {k: block[k] for k in PUBLIC_TOP_KEYS if k in block}
     out["player_side"] = own
     if "zones" in out:
-        out["zones"] = [_public_zone(z) for z in out["zones"] if isinstance(z, dict)] \
+        out["zones"] = [_public_zone(z, own) for z in out["zones"] if isinstance(z, dict)] \
             if isinstance(out["zones"], list) else []
     weather = block.get("weather")
     if isinstance(weather, dict):
