@@ -1,6 +1,7 @@
 import asyncio
 
-from core import Plugin, ServiceRegistry, ServiceProxy, PluginRequiredError
+from core import Plugin, ServiceRegistry, ServiceProxy, PluginRequiredError, Server, Coalition, Channel
+from discord.ext import tasks
 from fastapi import FastAPI
 from services.bot import DCSServerBot
 from services.webservice import WebService
@@ -9,12 +10,18 @@ from services.webservice.registry import exclude_router, include_router_counted
 from typing import Any, Type
 
 from .listener import CampaignListener
-from .service import CampaignService, InstanceInfo, make_router
+from .service import CampaignService, InstanceInfo, ServerOps, make_router
+
+#: the guard frequencies (MHz, AM) an admin's restore warning is spoken on, through the srsgateway plugin
+DEFAULT_GUARD_FREQUENCIES = "243.0,121.5"
+DEFAULT_WARN_MESSAGE = ("The campaign will be restored to an earlier save in {time}: "
+                        "the mission will stop and start again.")
 
 
 class Campaign(Plugin[CampaignListener]):
     """Serves persistent-campaign state files through the REST API (``/campaign/list``, ``/campaign/sitac``), and
-    the live feed a game master asks for (``/campaign/live/lease``, ``/campaign/live``).
+    the live feed a game master asks for (``/campaign/live/lease``, ``/campaign/live``), and the save history: a copy
+    of each new save (``history.directory``) and the restore of a copy (``/campaign/history/restore``).
 
     The routes share the restapi plugin's prefix, key and per-endpoint levels.
     """
@@ -24,13 +31,16 @@ class Campaign(Plugin[CampaignListener]):
         self.app: FastAPI | None = None
         #: what this instance's include appended to the app — the only thing an unload can remove
         self._included: list[Any] = []
-        self.service = CampaignService(self._instances, self.get_config, self._send_lease)
+        self.service = CampaignService(self._instances, self.get_config, self._send_lease,
+                                       server_ops=self._server_ops)
 
     async def cog_load(self) -> None:
         await super().cog_load()
         asyncio.create_task(self.init_webservice())
+        self.capture_history.start()
 
     async def cog_unload(self) -> None:
+        self.capture_history.cancel()
         if self.app and self._included:
             exclude_router(self.app, self._included)
             self._included = []
@@ -61,6 +71,60 @@ class Campaign(Plugin[CampaignListener]):
             self.log.warning(f"campaign: {instance_name}: cannot send the live lease: {error}")
             return False
         return True
+
+    @tasks.loop(seconds=30)
+    async def capture_history(self):
+        """A copy of each campaign's save to the history when it is new (one save a minute at most)."""
+        try:
+            await self.service.capture_history()
+        except Exception as error:  # never stop the loop
+            self.log.exception(f"campaign: save history: {error}")
+
+    def _server_ops(self, instance_name: str) -> ServerOps | None:
+        """The server of an instance, as a restore needs it."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        if server is None:
+            return None
+
+        async def warn(seconds: int, first: bool) -> None:
+            await self._warn(server, seconds, first)
+
+        async def start() -> None:
+            await server.start()
+
+        return ServerOps(players=lambda: len(server.get_active_players()), warn=warn, stop=server.stop, start=start)
+
+    async def _warn(self, server: Server, seconds: int, first: bool) -> None:
+        """Warn the players of a restore: a DCS text to all and the guard through SRS at each call, Discord once.
+
+        Each channel is tried on its own: one that fails is logged and the others still go.
+        """
+        config = (self.get_config() or {}).get('history') or {}
+        minutes, rest = divmod(max(0, int(seconds)), 60)
+        when = f"{minutes} min {rest:02d} s" if minutes else f"{rest} s"
+        text = str(config.get('warn_message', DEFAULT_WARN_MESSAGE)).format(time=when)
+        try:
+            await server.sendPopupMessage(Coalition.ALL, text, 20)
+        except Exception as error:
+            self.log.warning(f"campaign: {server.name}: restore warning not shown in DCS: {error}")
+        srs = self.bot.cogs.get('SrsGateway')
+        if srs is not None:
+            srs.submit(server, 'say', {
+                'text': text, 'frequencies': config.get('guard_frequencies', DEFAULT_GUARD_FREQUENCIES),
+                'modulations': 'AM', 'coalition': 0, 'name': 'Campaign'})
+        else:
+            self.log.warning(f"campaign: {server.name}: no srsgateway plugin, restore warning not sent on the guard")
+        if first:
+            channel_id = config.get('discord_channel') or server.channels.get(Channel.EVENTS, -1)
+            channel = self.bot.get_channel(channel_id) if channel_id and channel_id != -1 else None
+            if channel is None:
+                self.log.warning(f"campaign: {server.name}: no Discord channel for the restore warning")
+                return
+            try:
+                await channel.send(f"{server.name}: {text}")
+            except Exception as error:
+                self.log.warning(f"campaign: {server.name}: restore warning not posted on Discord: {error}")
 
     async def init_webservice(self):
         # give the webservice 10 seconds to launch on master switches

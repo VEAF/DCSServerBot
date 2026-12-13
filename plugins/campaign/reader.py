@@ -475,6 +475,10 @@ class StateRead:
     mtime: float
     #: True when the block is the last good parse, served because the file could not be read now
     from_cache_only: bool = False
+    #: the text of the file the block was read from (None from the cache only): the save history copies it
+    text: str | None = None
+    #: the ``seq`` of the slot read (None for a legacy file)
+    seq: int | None = None
 
 
 @dataclass
@@ -487,6 +491,8 @@ class _Slot:
     seq: int | None
     block: dict[str, Any] | None = None
     error: CampaignError | None = None
+    #: the file's text when it is whole (``complete`` or ``legacy``), for the save history
+    text: str | None = None
 
 
 @dataclass
@@ -512,6 +518,12 @@ class StateReader:
         lock = self._locks.setdefault(state_path, asyncio.Lock())
         async with lock:
             return await self._read(state_path)
+
+    def forget(self, state_path: Path) -> None:
+        """Drop everything kept for a campaign: its files were rewritten behind the cache's back (a restore)."""
+        for path in state_files(state_path):
+            self._slots.pop(path, None)
+        self._whole.pop(state_path, None)
 
     async def _slot(self, path: Path) -> _Slot | None:
         """The file as it stands, from the cache when it did not move; None when it does not exist."""
@@ -541,6 +553,7 @@ class StateReader:
         kind, seq = slot_kind(text)
         slot = _Slot(mtime_ns, size, mtime, kind, seq)
         if kind != "cut":
+            slot.text = text
             try:
                 slot.block = parse_state(text)
             except CampaignError as error:
@@ -568,7 +581,7 @@ class StateReader:
         for _, slot in candidates:
             if slot.block is not None:
                 self._whole[state_path] = _Whole(slot.block, slot.mtime)
-                return StateRead(slot.block, slot.mtime)
+                return StateRead(slot.block, slot.mtime, text=slot.text, seq=slot.seq)
             if slot.error is not None and slot.error.reason == "no_sitac_block":
                 no_block = True
         whole = self._whole.get(state_path)

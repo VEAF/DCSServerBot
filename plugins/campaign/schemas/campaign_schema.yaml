@@ -26,3 +26,26 @@ mapping:
         nullable: false
         range: {min: 1}
         desc: A state file older than this while its server runs is served with stale=true. Default 600.
+      history:
+        type: map
+        nullable: false
+        desc: The save history (FEAT-CAMPAIGN-SAVE-HISTORY). Without directory, no copy is taken and no restore runs.
+        mapping:
+          directory:
+            type: str
+            nullable: false
+            range: {min: 1}
+            desc: Folder of the copies, one sub-folder per campaign; a UNC path for a network share (its credential in the Windows credential store, never here). Never a publicly served folder.
+          guard_frequencies:
+            type: str
+            nullable: false
+            desc: Frequencies (MHz, AM, comma separated) an admin's restore warning is spoken on through the srsgateway plugin. Default "243.0,121.5".
+          warn_message:
+            type: str
+            nullable: false
+            range: {min: 1}
+            desc: The restore warning; {time} is replaced by the time left (DCS text, SRS guard, Discord).
+          discord_channel:
+            type: int
+            nullable: false
+            desc: The Discord channel of the restore warning. Default, the server's events channel.

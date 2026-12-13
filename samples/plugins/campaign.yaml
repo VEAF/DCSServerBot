@@ -4,3 +4,8 @@ DEFAULT:
   instances: [foothold2_server]     # search only these instances (default: all)
   folders_exclude: '\.before-reset-' # Saves sub-folders matching this regex are not campaigns
   stale_seconds: 600                # a file older than this, with its server running, is served stale=true
+  history:                          # the save history; without directory, no copy and no restore
+    directory: '\\storagebox\share\cdn\campaign-saves'  # never a publicly served folder; credential in the Windows credential store
+    guard_frequencies: '243.0,121.5'  # an admin's restore warning, spoken through the srsgateway plugin
+    warn_message: 'The campaign will be restored to an earlier save in {time}: the mission will stop and start again.'
+    # discord_channel: 123456789012345678  # default: the server's events channel
