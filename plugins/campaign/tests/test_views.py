@@ -161,11 +161,17 @@ def test_supply_never_leaves_the_public_view():
     assert "Incirlik" not in str(reader.public_view(block))
 
 
-def test_advanced_is_public_plus_units_and_supply():
-    block = new_block()
+def test_advanced_is_public_plus_units_supply_and_intel():
+    block = intel_block()
     out = reader.advanced_view(block)
     public = reader.public_view(block)
-    assert {k: v for k, v in out.items() if k not in ("units", "supply")} == public
+    assert {k: v for k, v in out.items() if k not in ("units", "supply", "zones", "convoys")} == {
+        k: v for k, v in public.items() if k not in ("zones", "convoys")}
+    # zones and convoys: the public keys, plus the intelligence ones only
+    for advanced, plain in zip(out["zones"], public["zones"]):
+        assert {k: v for k, v in advanced.items() if k not in ("intel", "composition")} == plain
+    for advanced, plain in zip(out["convoys"], public["convoys"]):
+        assert {k: v for k, v in advanced.items() if k not in ("informed", "route")} == plain
 
 
 def intel_block():
