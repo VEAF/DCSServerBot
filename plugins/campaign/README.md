@@ -62,9 +62,9 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
 | top level | `player_side` (always: `blue` or `red`), `weather` (the mission's weather, the ATIS at sea level: `qnh_hpa`, `qnh_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `visibility_m`, `clouds.coverage`, `clouds.base_ft` above sea level), `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `supply` | the whole block (`player_side` as written, absent from older files) |
-| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side`, `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | same as `public` | adds `garrison`, `structures`, `capture.seconds`, ... |
+| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side`, `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | `public` + `intel` (`level`: `informed` or `detected`, `seconds` left) and `composition` (`[{type, count}]`), written only for a zone the players' side knows | adds `garrison`, `structures`, `capture.seconds`, ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
-| convoy | `side`, `from`, `to`, `units` | same | whole |
+| convoy | `side`, `from`, `to`, `units` | `public` + `informed` and `route` (its axis), written only for a convoy the players' side knows | whole |
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits` | same | both sides, whole |
@@ -75,8 +75,8 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | supply delivery | absent | `zone`, `source`, `how`, `phase`, `eta`, `cost`, `route` | whole |
 | not in `public` nor `advanced` | `playerStats`, `ejectedPilots`, `missions` and every other key | same | present |
 
-Public and advanced are **whitelists**, at every level: a field added to the block, to a unit or to a delivery later stays private until it is listed here and in `reader.py`.
-A `route` (of a unit or a delivery) leaves as its `[lat, lon]` pairs only.
+Public and advanced are **whitelists**, at every level: a field added to the block, to a zone, a convoy, a unit or a delivery later stays private until it is listed here and in `reader.py`.
+A `route` (of a unit, a convoy or a delivery) leaves as its `[lat, lon]` pairs only.
 `units` (`{side, kind, type, role, group, lat, lon, mgrs, zone, detected, route}`, `route` only on convoys; `role` the unit's family for the map's icon — `sam`, `aaa`, `heavy_armor`, `light_vehicle`, `infantry`, `other` — absent from older files) and `supply` are written by the campaign tooling; they may be absent from older state files, and an absent key never breaks a view.
 `supply` holds, per side (`blue`, `red`): `stock` and `per_hour` (resource points); `factories` `[{zone, standing, total}]`; `routes` `[{zone, source, kind, delay}]`, or `{zone, cut_off: true}` for a zone no source reaches; `deliveries` `[{zone, source, how, phase, eta, cost, route}]`, where `how` is `convoy`, `staged`, `helicopter` or `timer`, `phase` is `waiting_calm`, `waiting_delay`, `staged`, `on_road`, `in_the_air` or `landed`, `delay` and `eta` are seconds, `cost` is the resource points the delivery was paid, and `route` is its path as `[lat, lon]` pairs.
 **The players' side** is the block's `player_side` key (`blue` or `red`, written by the campaign from its `player_side` option); absent (older files) or any other value reads as `blue`. The `public` and `advanced` views always carry the side they were cut for, so the website knows which side it shows.

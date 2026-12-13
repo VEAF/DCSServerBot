@@ -379,6 +379,13 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 #: ``altitude`` (m), ``heading`` (degrees) and ``speed`` (m/s) belong to the enemy aircraft (``kind = "aircraft"``).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
                       "altitude", "heading", "speed")
+#: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
+#: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
+#: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
+#: VMCT writes them only where the players' side knows; the public view drops them all.
+ADVANCED_INTEL_KEYS = ("level", "seconds")
+ADVANCED_COMPOSITION_KEYS = ("type", "count")
+ADVANCED_CONVOY_KEYS = ("informed", "route")
 ADVANCED_SUPPLY_KEYS = ("stock", "per_hour")
 ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
@@ -408,6 +415,18 @@ def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
     return _pick_with_path(known, ADVANCED_UNIT_KEYS)
 
 
+def _advanced_zones(zones: list[dict[str, Any]], source: Any) -> None:
+    """Add to the public zones the ``intel`` and ``composition`` of the block's zone of the same name, whitelisted."""
+    by_name = {z.get("name"): z for z in source if isinstance(z, dict)} if isinstance(source, list) else {}
+    for zone in zones:
+        origin = by_name.get(zone.get("name"), {})
+        intel = origin.get("intel")
+        if isinstance(intel, dict):
+            zone["intel"] = {k: intel[k] for k in ADVANCED_INTEL_KEYS if k in intel}
+        if isinstance(origin.get("composition"), list):
+            zone["composition"] = _pick_all(origin["composition"], ADVANCED_COMPOSITION_KEYS)
+
+
 def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
     """One side's supply as the advanced view shows it: listed keys only, at every level."""
     out: dict[str, Any] = {k: side[k] for k in ADVANCED_SUPPLY_KEYS if k in side}
@@ -419,12 +438,17 @@ def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
 
 
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The public view, plus the detected units and the players' side part of the supply (both optional).
+    """The public view, plus the detected units, the players' side part of the supply (both optional), and the
+    intelligence on zones and convoys.
 
     A whitelist like the public view: a key VMCT adds later to a unit or to the supply stays out until listed.
     """
     own = player_side_of(block)
     out = public_view(block)
+    if "zones" in out:
+        _advanced_zones(out["zones"], block.get("zones"))
+    if "convoys" in out:
+        out["convoys"] = _pick_with_path(block["convoys"], PUBLIC_CONVOY_KEYS + ADVANCED_CONVOY_KEYS)
     if "units" in block:
         out["units"] = _advanced_units(block["units"], own)
     supply = block.get("supply")

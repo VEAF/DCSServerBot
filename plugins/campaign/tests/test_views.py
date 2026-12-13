@@ -161,11 +161,49 @@ def test_supply_never_leaves_the_public_view():
     assert "Incirlik" not in str(reader.public_view(block))
 
 
-def test_advanced_is_public_plus_units_and_supply():
-    block = new_block()
+def test_advanced_is_public_plus_units_supply_and_intel():
+    block = intel_block()
     out = reader.advanced_view(block)
     public = reader.public_view(block)
-    assert {k: v for k, v in out.items() if k not in ("units", "supply")} == public
+    assert {k: v for k, v in out.items() if k not in ("units", "supply", "zones", "convoys")} == {
+        k: v for k, v in public.items() if k not in ("zones", "convoys")}
+    # zones and convoys: the public keys, plus the intelligence ones only
+    for advanced, plain in zip(out["zones"], public["zones"]):
+        assert {k: v for k, v in advanced.items() if k not in ("intel", "composition")} == plain
+    for advanced, plain in zip(out["convoys"], public["convoys"]):
+        assert {k: v for k, v in advanced.items() if k not in ("informed", "route")} == plain
+
+
+def intel_block():
+    """FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY: an informed enemy zone, a known own zone, a reported convoy."""
+    block = new_block()
+    block["zones"][0]["composition"] = [{"type": "M-1 Abrams", "count": 2, "secret": 1}]
+    block["zones"][1]["intel"] = {"level": "informed", "seconds": 600, "secret": 1}
+    block["zones"][1]["composition"] = [{"type": "T-72B", "count": 3}]
+    block["convoys"][0]["informed"] = True
+    block["convoys"][0]["route"] = [[36.5, 36.9], "bad", [36.4, 37.0]]
+    return block
+
+
+def test_advanced_keeps_the_intel_and_composition_of_zones_and_the_axis_of_convoys():
+    block = intel_block()
+    out = reader.advanced_view(block)
+    zones = {z["name"]: z for z in out["zones"]}
+    first, second = block["zones"][0]["name"], block["zones"][1]["name"]
+    assert zones[first]["composition"] == [{"type": "M-1 Abrams", "count": 2}]
+    assert "intel" not in zones[first]
+    assert zones[second]["intel"] == {"level": "informed", "seconds": 600}
+    assert zones[second]["composition"] == [{"type": "T-72B", "count": 3}]
+    assert out["convoys"][0]["informed"] is True
+    assert out["convoys"][0]["route"] == [[36.5, 36.9], [36.4, 37.0]]
+    assert "secret" not in str(out["zones"])
+
+
+def test_public_drops_the_intel_composition_and_convoy_axis():
+    out = reader.public_view(intel_block())
+    for zone in out["zones"]:
+        assert "intel" not in zone and "composition" not in zone
+    assert "informed" not in out["convoys"][0] and "route" not in out["convoys"][0]
 
 
 def test_full_is_the_whole_block():
