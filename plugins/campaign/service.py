@@ -6,7 +6,10 @@ real node into it.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
@@ -15,7 +18,9 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import live, reader
+from . import history, live, reader
+
+log = logging.getLogger(__name__)
 
 DEFAULT_STALE_SECONDS = 600
 #: the bot's statuses of a server whose mission can take a lease
@@ -34,16 +39,37 @@ class InstanceInfo:
     server_status: str | None
 
 
+@dataclass(frozen=True)
+class ServerOps:
+    """What a restore needs of an instance's DCS server (``commands.py`` plugs the real one)."""
+    #: how many players are connected now
+    players: Callable[[], int]
+    #: warn the players of a restore in ``seconds`` (DCS text, SRS guard; Discord too when ``first``)
+    warn: Callable[[int, bool], Awaitable[None]]
+    #: stop the mission, and start it again
+    stop: Callable[[], Awaitable[None]]
+    start: Callable[[], Awaitable[None]]
+
+
 class CampaignService:
 
     def __init__(self, instances: Callable[[], Iterable[InstanceInfo]], config: Callable[[], dict[str, Any]],
-                 send_lease: Callable[[str, int], Awaitable[bool]] | None = None, feed: live.LiveFeed | None = None):
+                 send_lease: Callable[[str, int], Awaitable[bool]] | None = None, feed: live.LiveFeed | None = None,
+                 server_ops: Callable[[str], ServerOps | None] | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
         self._send_lease = send_lease
+        #: an instance's server, for a restore; None when the instance has none
+        self._server_ops = server_ops
         self.reader = reader.StateReader()
         self.feed = feed or live.LiveFeed()
+        #: by campaign key, the (seq, mtime) of the save last copied: a save is copied once
+        self._last_copied: dict[str, tuple[int | None, float]] = {}
+        #: the campaigns whose share is out of reach and already warned about
+        self._share_warned: set[str] = set()
+        #: by campaign key, the restore running (warning, then the restore itself)
+        self.restoring: dict[str, asyncio.Task] = {}
 
     # -- config -----------------------------------------------------------------------------
 
@@ -124,6 +150,101 @@ class CampaignService:
         read = await self.reader.read(found.state_path)
         return reader.build_envelope(found, info.server_name or info.name, info.server_status or "Unknown",
                                      read, view=view, stale_seconds=stale_seconds)
+
+    # -- the save history ------------------------------------------------------------------
+
+    def _history(self) -> tuple[history.HistoryStore | None, dict[str, Any]]:
+        conf = (self._config() or {}).get("history") or {}
+        directory = conf.get("directory")
+        return (history.HistoryStore(Path(directory)) if directory else None), conf
+
+    async def capture_history(self, now: float | None = None) -> int:
+        """Copy each campaign's save to the history when it is new; the number of copies taken.
+
+        A share out of reach is warned about once per campaign and tried again at the next save: the campaign is
+        never slowed down, the copy of a save missed then is lost.
+        """
+        store, _ = self._history()
+        if store is None:
+            return 0
+        taken = 0
+        for campaign, _info in self._campaigns():
+            try:
+                read = await self.reader.read(campaign.state_path)
+            except reader.CampaignError:
+                continue
+            if read.from_cache_only or read.text is None:
+                continue
+            mark = (read.seq, read.mtime)
+            if self._last_copied.get(campaign.key) == mark:
+                continue
+            try:
+                summary = await asyncio.to_thread(store.take_copy, campaign.key, read.text, read.block,
+                                                  saved_at=read.mtime, now=time.time() if now is None else now)
+            except OSError as error:
+                if campaign.key not in self._share_warned:
+                    self._share_warned.add(campaign.key)
+                    log.warning("campaign: %s: save history out of reach, tried again at the next save: %s",
+                                campaign.key, error)
+                self._last_copied[campaign.key] = mark
+                continue
+            if campaign.key in self._share_warned:
+                self._share_warned.discard(campaign.key)
+                log.info("campaign: %s: save history reachable again", campaign.key)
+            self._last_copied[campaign.key] = mark
+            if summary is not None:
+                taken += 1
+        return taken
+
+    async def restore(self, key: str, copy_id: str, role: str, by: str, *, warn: bool, delay: int
+                      ) -> dict[str, Any]:
+        """Start the restore of a copy (FEAT-CAMPAIGN-SAVE-HISTORY); it runs in the background.
+
+        Raises:
+            reader.CampaignError: 503 ``history_disabled``, 404 ``unknown_campaign`` or ``unknown_copy``,
+                403 ``forbidden``, 409 ``restore_running``, ``players_connected`` or ``server_unknown``.
+        """
+        store, _ = self._history()
+        if store is None:
+            raise reader.CampaignError(503, "history_disabled", "no save history is configured")
+        found, info = self._find(key, None, None)
+        running = self.restoring.get(found.key)
+        if running is not None and not running.done():
+            raise reader.CampaignError(409, "restore_running", "a restore of this campaign is already running")
+        ops = self._server_ops(info.name) if self._server_ops else None
+        if ops is None:
+            raise reader.CampaignError(409, "server_unknown", "the campaign's server is not known to this node")
+        request = history.RestoreRequest(found.key, copy_id, role, by, warn=warn, delay=delay)
+        try:
+            history.check(store, request, ops.players())
+        except history.RestoreRefused as refused:
+            raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
+        try:
+            current = await self.reader.read(found.state_path)
+            text, block = (current.text, current.block) if not current.from_cache_only else (None, None)
+        except reader.CampaignError:
+            text, block = None, None
+
+        async def run() -> None:
+            try:
+                await history.restore(
+                    store, request, state_path=found.state_path, current_text=text, current_block=block,
+                    players=ops.players, warn=ops.warn, stop=ops.stop, start=ops.start,
+                    drop_cache=lambda: self._forget(found), sleep=asyncio.sleep, now=time.time)
+                log.info("campaign: %s: %s restored by %s (%s)", found.key, copy_id, by, role)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # logged in the restore log too, with its step
+                log.error("campaign: %s: restore of %s failed: %s", found.key, copy_id, error)
+
+        self.restoring[found.key] = asyncio.create_task(run())
+        return {"key": found.key, "copy": copy_id, "status": "scheduled",
+                "delay": delay if (warn and role == "admin") else 0}
+
+    def _forget(self, campaign: reader.Campaign) -> None:
+        self.reader.forget(campaign.state_path)
+        # the restored save is copied again only if the mission saves something new
+        self._last_copied.pop(campaign.key, None)
 
     # -- the live feed ----------------------------------------------------------------------
 
@@ -206,6 +327,18 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         except reader.CampaignError as error:
             return _error(error)
 
+    async def restore_route(request: Request, key: str = Query(...), copy: str = Query(...),
+                            role: str = Query(..., pattern="^(game_master|admin)$"), by: str = Query(..., max_length=100),
+                            warn: bool = Query(default=False),
+                            delay: int = Query(default=history.DEFAULT_DELAY, ge=0, le=900)):
+        # a restore stops the mission: never with no credential, whatever restapi.yaml says
+        if getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": "a restore needs a credential"}, status_code=403)
+        try:
+            return JSONResponse(await service.restore(key, copy, role, by, warn=warn, delay=delay), status_code=202)
+        except reader.CampaignError as error:
+            return _error(error)
+
     # like restapi: an endpoint switched off (``endpoints.<path>.enabled: false``) is not mounted at all
     policy = getattr(verifier, "policy", None)
 
@@ -228,4 +361,8 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         router.add_api_route("/campaign/live", live_route, methods=["GET"], tags=["Campaign"],
                              summary="The last live positions of a campaign's mission (game master).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/live"))])
+    if enabled("campaign/history/restore"):
+        router.add_api_route("/campaign/history/restore", restore_route, methods=["POST"], tags=["Campaign"],
+                             summary="Restore a copy of a campaign's save history (game master or admin).",
+                             dependencies=[Depends(verifier.legacy_dependency(path="campaign/history/restore"))])
     return router
