@@ -391,8 +391,9 @@ ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
 ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
 #: The keys the advanced view lets through per destroyed unit (``losses``, FEAT-CAMPAIGN-SITAC-LOSSES): a unit's, plus
-#: ``at`` (the simulation time of the loss) and ``by`` (a player's name, or ``ai``). ``detected`` decides, as for units.
-ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "by")
+#: ``at`` (the simulation time of the loss), ``time`` (its real time, seconds since 1970 UTC, for the site's timeline) and
+#: ``by`` (a player's name, or ``ai``). ``detected`` decides, as for units.
+ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "time", "by")
 
 
 def _path(value: Any) -> list[Any]:

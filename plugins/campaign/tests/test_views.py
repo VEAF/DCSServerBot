@@ -121,7 +121,8 @@ def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_i
 
 def loss(side, group, detected, **extra):
     out = {"side": side, "kind": "garrison", "type": "T-72B", "role": "heavy_armor", "group": group, "lat": 36.4,
-           "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo", "at": 4810.5, "by": "Zip", "detected": detected}
+           "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo", "at": 4810.5, "time": 1765648800, "by": "Zip",
+           "detected": detected}
     out.update(extra)
     return out
 
@@ -146,7 +147,7 @@ def test_advanced_losses_are_a_whitelist():
     out = reader.advanced_view(block)["losses"]
     assert out == [{"side": "red", "kind": "garrison", "type": "T-72B", "role": "heavy_armor",
                     "group": "red seen dead", "lat": 36.4, "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo",
-                    "at": 4810.5, "by": "Zip"}]
+                    "at": 4810.5, "time": 1765648800, "by": "Zip"}]
 
 
 def test_red_campaign_advanced_losses_keep_red_and_detected_blue():
