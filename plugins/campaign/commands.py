@@ -59,8 +59,9 @@ class Campaign(Plugin[CampaignListener]):
                 server_name=server.name if server else None,
                 # Status.RUNNING -> "Running", as the bot spells it (Status.value)
                 server_status=server.status.value if server else None,
-                # a server with a password is private: only members and cadets join it (FEAT-CAMPAIGN-SITAC-ACCESS)
-                private=bool(server and server.settings.get('password'))
+                # a server with a password is private: only members and cadets join it (FEAT-CAMPAIGN-SITAC-ACCESS);
+                # an instance with no server cannot say, and is never opened wider than private
+                private=server is None or bool(server.settings.get('password'))
             ))
         return infos
 
