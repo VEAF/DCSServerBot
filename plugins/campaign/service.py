@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import actions, history, live, reader
+from . import actions, history, live, point, reader
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +57,9 @@ class CampaignService:
                  send_lease: Callable[[str, int], Awaitable[bool]] | None = None, feed: live.LiveFeed | None = None,
                  server_ops: Callable[[str], ServerOps | None] | None = None,
                  send_action: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
-                 limiter: actions.RateLimiter | None = None, answer_seconds: float = actions.ANSWER_SECONDS):
+                 limiter: actions.RateLimiter | None = None, answer_seconds: float = actions.ANSWER_SECONDS,
+                 ask_point: Callable[[str, float, float], Awaitable[dict[str, Any] | None]] | None = None,
+                 point_limiter: actions.RateLimiter | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
@@ -67,6 +69,10 @@ class CampaignService:
         #: hands a website action to the mission of an instance's server; False when it could not
         self._send_action = send_action
         self.limiter = limiter or actions.RateLimiter()
+        #: asks the hook environment of an instance's server what DCS gives for a point; None when it did not answer
+        self._ask_point = ask_point
+        #: the points asked per user, apart from the actions: a click on the map is not an action in the mission
+        self.point_limiter = point_limiter or actions.RateLimiter()
         self.answers = actions.AnswerBroker()
         self._answer_seconds = answer_seconds
         self.reader = reader.StateReader()
@@ -316,6 +322,41 @@ class CampaignService:
         return {"key": found.key, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
                 "message": data.get("message")}
 
+    # -- DCS's answer for a point ------------------------------------------------------------
+
+    async def point(self, key: str, user: str, role: str, lat: float, lon: float) -> dict[str, Any]:
+        """DCS's terrain elevation, MGRS and lat/lon of a point, from the server running a campaign
+        (FEAT-CAMPAIGN-SITAC-ELEVATION 02): the website's markpoints and clicks on an empty point.
+
+        The role must be one that acts on the map (``actions.ROLE_LEVELS``: advanced pilot and up), the rate is bounded
+        per user (``point.per_minute`` of the config).
+
+        Raises:
+            reader.CampaignError: 403 ``forbidden``, 422 ``bad_request`` or ``outside_theatre``, 404 ``unknown_campaign``,
+                409 ``server_not_running`` or ``other_theatre``, 429 ``rate_limited``, 502 ``dcs_error``, 504 ``no_answer``.
+        """
+        if actions.level_of(role) is None:
+            raise reader.CampaignError(403, "forbidden", f"the role {role!r} gets no point from DCS")
+        try:
+            point.check_lat_lon(lat, lon)
+        except point.PointRefused as refused:
+            raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
+        found, info = self._find(key, None, None)
+        if info.server_status not in LEASE_STATUSES or self._ask_point is None:
+            raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
+        per_minute = int(((self._config() or {}).get("point") or {}).get("per_minute", point.DEFAULT_PER_MINUTE))
+        if not self.point_limiter.allow(user, per_minute):
+            raise reader.CampaignError(429, "rate_limited", f"{per_minute} points a minute at most")
+        try:
+            theatre = (await self.reader.read(found.state_path)).block.get("theatre")
+        except reader.CampaignError:
+            theatre = None  # a save that cannot be read now: the server's own map is taken as the campaign's
+        try:
+            return {"key": found.key, **point.answer_of(await self._ask_point(info.name, lat, lon),
+                                                        theatre if isinstance(theatre, str) else None)}
+        except point.PointRefused as refused:
+            raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
+
     async def refreshed(self, instance: str, data: dict[str, Any]) -> None:
         """A save holding a capture was just written (``campaignRefresh``): noted for the live route, and the
         instance's campaigns read at once, so that the next sitac request finds them parsed."""
@@ -414,6 +455,16 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         except reader.CampaignError as error:
             return _error(error)
 
+    async def point_route(request: Request, key: str = Query(...), user: str = Query(..., min_length=1, max_length=100),
+                          role: str = Query(..., max_length=40), lat: float = Query(...), lon: float = Query(...)):
+        # never with no credential, whatever restapi.yaml says: it reaches into a running server
+        if getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": "a point needs a credential"}, status_code=403)
+        try:
+            return await service.point(key, user, role, lat, lon)
+        except reader.CampaignError as error:
+            return _error(error)
+
     # like restapi: an endpoint switched off (``endpoints.<path>.enabled: false``) is not mounted at all
     policy = getattr(verifier, "policy", None)
 
@@ -444,4 +495,8 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         router.add_api_route("/campaign/action", action_route, methods=["POST"], tags=["Campaign"],
                              summary="Run a website user's action in a campaign's mission (marker command, campaign menu).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/action"))])
+    if enabled("campaign/point"):
+        router.add_api_route("/campaign/point", point_route, methods=["GET"], tags=["Campaign"],
+                             summary="DCS's terrain elevation, MGRS and lat/lon of a point, from the campaign's server.",
+                             dependencies=[Depends(verifier.legacy_dependency(path="campaign/point"))])
     return router

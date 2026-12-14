@@ -9,6 +9,7 @@ from services.webservice.api_auth import ApiAuthPolicy, ApiVerifier
 from services.webservice.registry import exclude_router, include_router_counted
 from typing import Any, Type
 
+from . import point
 from .listener import CampaignListener
 from .service import CampaignService, InstanceInfo, ServerOps, make_router
 
@@ -32,7 +33,8 @@ class Campaign(Plugin[CampaignListener]):
         #: what this instance's include appended to the app — the only thing an unload can remove
         self._included: list[Any] = []
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
-                                       server_ops=self._server_ops, send_action=self._send_action)
+                                       server_ops=self._server_ops, send_action=self._send_action,
+                                       ask_point=self._ask_point)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -84,6 +86,20 @@ class Campaign(Plugin[CampaignListener]):
             self.log.warning(f"campaign: {instance_name}: cannot send a website action: {error}")
             return False
         return True
+
+    async def _ask_point(self, instance_name: str, lat: float, lon: float) -> dict[str, Any] | None:
+        """What DCS gives for a point, asked to the hook environment of an instance's server (``lua/commands.lua``);
+        None when the server is not there or did not answer in time."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        if server is None:
+            return None
+        try:
+            return await server.send_to_dcs_sync({"command": "campaignPoint", "lat": lat, "lon": lon},
+                                                 timeout=point.ANSWER_SECONDS)
+        except Exception as error:  # the route answers 504; the bot goes on
+            self.log.warning(f"campaign: {instance_name}: no answer for a point: {error!r}")
+            return None
 
     @tasks.loop(seconds=30)
     async def capture_history(self):
