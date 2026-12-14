@@ -390,9 +390,11 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 #: The keys the advanced view lets through, per unit and per part of a side's supply (whitelists, as in public).
 #: ``detected`` decides what leaves (``_known``) and leaves too: it reveals nothing, an enemy entry that leaves is
 #: ``detected = true``, and the website's profiles show an enemy unit only with it (FEAT-CAMPAIGN-SITAC-CONTROLLER).
-#: ``altitude`` (m), ``heading`` (degrees) and ``speed`` (m/s) belong to the enemy aircraft (``kind = "aircraft"``).
+#: ``altitude`` (m) belongs to the enemy aircraft (``kind = "aircraft"``); ``heading`` (degrees true) and ``speed`` (ground
+#: speed, m/s) to every unit, aircraft and ground (FEAT-CAMPAIGN-SITAC-CONTROLLER 06 and 07); ``threat`` (m) to an air
+#: defence unit, its engagement range (FEAT-CAMPAIGN-SITAC-CONTROLLER 12).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
-                      "altitude", "heading", "speed", "detected")
+                      "altitude", "heading", "speed", "threat", "detected")
 #: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
 #: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
 #: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
@@ -517,17 +519,40 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
 #: plus ``name``.
 LIVE_PLAYER_KEYS = PUBLIC_PLAYER_KEYS + ("name", "heading", "speed")
 LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
+#: What a players' side pilot adds in the advanced live table (FEAT-CAMPAIGN-SITAC-CONTROLLER 13), what LotATC calls
+#: datalink data: ``fuel`` (a fraction of a full internal tank) and ``weapons`` (``{name, count, kind}`` each). Never
+#: for an enemy pilot: VMCT does not send them, and the cut drops them anyway.
+LIVE_OWN_PLAYER_KEYS = LIVE_PLAYER_KEYS + ("fuel", "weapons")
+LIVE_WEAPON_KEYS = ("name", "count", "kind")
+
+
+def _live_players(players: Any, own: str) -> list[dict[str, Any]]:
+    """The live players as the advanced live table shows them: both sides with ``LIVE_PLAYER_KEYS``, the players' side
+    (``own``) with its fuel and weapons too (``LIVE_OWN_PLAYER_KEYS``)."""
+    out: list[dict[str, Any]] = []
+    for player in players if isinstance(players, list) else []:
+        if not isinstance(player, dict):
+            continue
+        if player.get("coalition") == own:
+            item = {k: player[k] for k in LIVE_OWN_PLAYER_KEYS if k in player}
+            if "weapons" in item:
+                item["weapons"] = _pick_all(item["weapons"], LIVE_WEAPON_KEYS)
+        else:
+            item = {k: player[k] for k in LIVE_PLAYER_KEYS if k in player}
+        out.append(item)
+    return out
 
 
 def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
-    the players of both sides, as the public and advanced views of the save do, and the aircraft and ground units an
+    the players of both sides, as the public and advanced views of the save do (the players' side ones with their fuel
+    and weapons, ``_live_players``), and the aircraft and ground units an
     advanced pilot knows (``_known``, ``own`` the players' side), whitelisted.  Any other view is refused upstream,
     never served."""
     if view == "full":
         return tables
     return {**tables,
-            "players": _pick_all(tables.get("players"), LIVE_PLAYER_KEYS),
+            "players": _live_players(tables.get("players"), own),
             "aircraft": _pick_with_path(_known(tables.get("aircraft"), own), LIVE_UNIT_KEYS),
             "units": _pick_with_path(_known(tables.get("units"), own), LIVE_UNIT_KEYS)}
 
