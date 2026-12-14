@@ -561,3 +561,36 @@ def test_the_live_ground_units_keep_their_elevation():
     tables = {"players": [], "aircraft": [], "units": [{**unit("blue", "garrison", "T-72B", "g", 36.4, 37.1, "Z", True),
                                                         "name": "g-1", "elevation": 395}]}
     assert reader.live_view_of(tables, "advanced", "blue")["units"][0]["elevation"] == 395
+
+
+# ------------------------------------------------------------------------------ impacts (FEAT-CAMPAIGN-SITAC-WEAPONS)
+
+
+IMPACTS_LUA = """
+return { format_version = 1, sitac = {
+  theatre = "Syria", campaign = "Bouclier", updated = 5432.1, player_side = "blue", zones = {},
+  impacts = {
+    { lat = 36.43, lon = 37.05, mgrs = "37S BV 12345 67890", altitude = 312, elevation = 310, at = 4805.2,
+      time = 1765648795, firedAt = 4771.0, type = "AGM_88", name = "AGM-88C HARM", category = "missile",
+      shooter = "Zip", shooterType = "F-16C_50", side = "blue", count = 1,
+      target = { type = "Kub 1S91 str", side = "red" } },
+    { lat = 36.40, lon = 37.00, altitude = 900, elevation = 300, at = 4900, category = "rocket", count = 19,
+      side = "red", shooter = "Hind 1", shooterType = "Mi-24P", type = "S_8KOM" },
+  },
+} }
+"""
+
+
+def test_impacts_are_the_game_masters_only():
+    block = reader.parse_state(IMPACTS_LUA)
+    impacts = reader.view_of(block, "full")["impacts"]
+    assert [i["type"] for i in impacts] == ["AGM_88", "S_8KOM"]
+    assert impacts[0]["target"] == {"type": "Kub 1S91 str", "side": "red"}
+    assert impacts[1]["count"] == 19
+    assert "impacts" not in reader.view_of(block, "advanced")
+    assert "impacts" not in reader.view_of(block, "public")
+
+
+def test_a_mission_with_no_impact_yet_reads_an_empty_list():
+    block = reader.parse_state(IMPACTS_LUA.replace("impacts = {", "impacts = {}, ignored = {", 1))
+    assert reader.view_of(block, "full")["impacts"] == []
