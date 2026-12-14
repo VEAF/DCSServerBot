@@ -191,6 +191,7 @@ ALLOWED_PATHS = {
     ("support", "name"), ("support", "kind"), ("support", "side"), ("support", "alive"), ("support", "latitude"),
     ("support", "longitude"), ("support", "altitude"), ("support", "frequency"), ("support", "tacan"),
     ("sides", "blue"), ("sides", "blue", "resources"), ("sides", "blue", "credits"), ("sides", "blue", "stock"),
+    ("sides", "blue", "air"),
 }
 
 

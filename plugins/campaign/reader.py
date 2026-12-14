@@ -300,8 +300,10 @@ PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
 PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
 PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude")
 PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "frequency", "tacan")
-#: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers).
-PUBLIC_SIDE_KEYS = ("resources", "stock", "credits")
+#: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers), and its air
+#: stock (``air``, VMCT FEAT-CAMPAIGN-AIR-ECONOMY: what the airbases make, paying everything the AI flies). A side's
+#: ``priority_base``, the base it concentrates its defence on when short of aircraft, is not listed: game master only.
+PUBLIC_SIDE_KEYS = ("resources", "stock", "credits", "air")
 #: The sides a campaign's players may fly, and the one assumed when the block does not say (older writers).
 PLAYER_SIDES = ("blue", "red")
 DEFAULT_PLAYER_SIDE = "blue"
@@ -397,7 +399,7 @@ ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mg
 ADVANCED_INTEL_KEYS = ("level", "seconds")
 ADVANCED_COMPOSITION_KEYS = ("type", "count")
 ADVANCED_CONVOY_KEYS = ("informed", "route")
-ADVANCED_SUPPLY_KEYS = ("stock", "per_hour")
+ADVANCED_SUPPLY_KEYS = ("stock", "per_hour", "air_stock", "air_per_hour")
 ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
 ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
