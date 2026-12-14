@@ -491,13 +491,13 @@ LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
 
 def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
-    the players of the players' side ``own``, and the aircraft and ground units an advanced pilot knows (``_known``),
-    whitelisted.  Any other view is refused upstream, never served."""
+    the players of both sides, as the public and advanced views of the save do, and the aircraft and ground units an
+    advanced pilot knows (``_known``, ``own`` the players' side), whitelisted.  Any other view is refused upstream,
+    never served."""
     if view == "full":
         return tables
-    players = [p for p in tables.get("players") or [] if isinstance(p, dict) and p.get("coalition") == own]
     return {**tables,
-            "players": _pick_all(players, LIVE_PLAYER_KEYS),
+            "players": _pick_all(tables.get("players"), LIVE_PLAYER_KEYS),
             "aircraft": _pick_with_path(_known(tables.get("aircraft"), own), LIVE_UNIT_KEYS),
             "units": _pick_with_path(_known(tables.get("units"), own), LIVE_UNIT_KEYS)}
 

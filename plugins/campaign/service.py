@@ -269,7 +269,9 @@ class CampaignService:
         if view != "full":
             read = await self.reader.read(found.state_path)
             tables = reader.live_view_of(tables, view, reader.player_side_of(read.block))
-        return {"key": found.key, **tables}
+        # ``view`` says which cut this is, so a website can refuse a bot too old to know the parameter (it would
+        # ignore it and serve ``full``)
+        return {"key": found.key, "view": view, **tables}
 
     async def refreshed(self, instance: str, data: dict[str, Any]) -> None:
         """A save holding a capture was just written (``campaignRefresh``): noted for the live route, and the

@@ -325,12 +325,19 @@ def test_the_advanced_live_table_keeps_only_the_detected_enemy_aircraft(client, 
     assert body["aircraft"][0] == {k: v for k, v in plane("seen", detected=True).items() if k != "secret"}
 
 
-def test_the_advanced_live_table_keeps_the_players_side_only(client, service):
+def test_the_advanced_live_table_keeps_the_players_of_both_sides_whitelisted(client, service):
+    # as the public and advanced views of the save do: the enemy's human pilots are public already
     lease(client)
     enemy = {**player("Red"), "coalition": "red"}
     service.feed.on_players("inst1", {"players": [{**player(), "extra": 1}, enemy]})
     body = live_get(client, view="advanced").json()
-    assert body["players"] == [player()]
+    assert body["players"] == [player(), enemy]
+
+
+@pytest.mark.parametrize("view", ["advanced", "full"])
+def test_the_live_route_says_which_view_it_served(client, view):
+    assert live_get(client, view=view).json()["view"] == view
+    assert live_get(client).json()["view"] == "full"
 
 
 def test_the_advanced_live_table_keeps_our_ground_units_and_the_detected_enemy_ones(client, service):
