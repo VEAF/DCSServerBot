@@ -188,7 +188,7 @@ A website user acts in the running mission (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER
 - `{"kind": "campaign", "action": "buy", "item": "intel", "target": "Anadan"}`, `{"kind": "campaign", "action": "upgrade", "upgrade": "sa15", "zone": "Minakh"}` or `{"kind": "campaign", "action": "assault", "from": "Minakh", "to": "Tal Rifaat"}`: the campaign menu, paid from the players' side credits.
 
 Only these fields go to the mission (texts of 200 characters at most); never raw Lua.
-The answer is the mission's: `{key, id, ok, reason, message}`, `reason` one of `level` (above the user's level), `policy` (reserved or turned off in this mission), `unknown`, `not_run`, `refused` (the shop said no; `message` says why, as told in game), `bad_request`, `error`.
+The answer is the mission's: `{key, id, ok, reason, message}`, `reason` one of `level` (above the user's level), `policy` (reserved or turned off in this mission), `unknown`, `not_run`, `refused` (the shop, or a command such as `_task`, said no; `message` says why, as told in game), `bad_request`, `error`.
 The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafCampaignEconomy.websiteAction` in the mission); the mission answers `campaignActionResult`, matched by `id`.
 The mission logs every action with the user's name and role in `dcs.log`, and tells the players' side (`<name> (site): ...`).
 
