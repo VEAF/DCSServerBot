@@ -539,3 +539,25 @@ def test_ground_heading_speed_and_threat_leave_in_advanced_and_full_and_no_unit_
     full = reader.view_of(block, "full")["units"]
     assert (full[1]["heading"], full[1]["speed"], full[1]["threat"]) == (271.4, 0, 3000)
     assert "units" not in reader.public_view(block)
+
+
+# ------------------------------------------------------------------ FEAT-CAMPAIGN-SITAC-ELEVATION
+
+
+def test_the_terrain_elevation_leaves_with_zones_ground_units_and_losses():
+    block = new_block()
+    block["zones"][0]["elevation"] = 410
+    block["units"][0]["elevation"] = 395
+    block["losses"] = [{**loss("blue", "lost", True), "elevation": 380}]
+    # a zone's elevation is no secret: an airfield's is on every chart
+    assert reader.public_view(block)["zones"][0]["elevation"] == 410
+    out = reader.advanced_view(block)
+    assert out["zones"][0]["elevation"] == 410
+    assert out["units"][0]["elevation"] == 395
+    assert out["losses"][0]["elevation"] == 380
+
+
+def test_the_live_ground_units_keep_their_elevation():
+    tables = {"players": [], "aircraft": [], "units": [{**unit("blue", "garrison", "T-72B", "g", 36.4, 37.1, "Z", True),
+                                                        "name": "g-1", "elevation": 395}]}
+    assert reader.live_view_of(tables, "advanced", "blue")["units"][0]["elevation"] == 395

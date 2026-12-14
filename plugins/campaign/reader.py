@@ -280,6 +280,8 @@ VIEWS = ("public", "advanced", "full")
 PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye",
                    "convoys", "players", "support", "sides")
 PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake",
+                    # the terrain elevation at its centre, metres (FEAT-CAMPAIGN-SITAC-ELEVATION 01): on every chart
+                    "elevation",
                     # the end of a capture and of a depot or factory rebuild, in mission time like ``updated``
                     # (FEAT-CAMPAIGN-REX-FEEDBACK-2026-12-12 08): both sides are told of them
                     "capture_ends", "rebuilt_at", "rebuild_kind")
@@ -392,9 +394,10 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 #: ``detected = true``, and the website's profiles show an enemy unit only with it (FEAT-CAMPAIGN-SITAC-CONTROLLER).
 #: ``altitude`` (m) belongs to the enemy aircraft (``kind = "aircraft"``); ``heading`` (degrees true) and ``speed`` (ground
 #: speed, m/s) to every unit, aircraft and ground (FEAT-CAMPAIGN-SITAC-CONTROLLER 06 and 07); ``threat`` (m) to an air
-#: defence unit, its engagement range (FEAT-CAMPAIGN-SITAC-CONTROLLER 12).
+#: defence unit, its engagement range (FEAT-CAMPAIGN-SITAC-CONTROLLER 12); ``elevation`` (m) to a ground unit, the
+#: terrain at its place (FEAT-CAMPAIGN-SITAC-ELEVATION 01).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
-                      "altitude", "heading", "speed", "threat", "detected")
+                      "altitude", "heading", "speed", "threat", "elevation", "detected")
 #: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
 #: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
 #: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
@@ -408,9 +411,10 @@ ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
 ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
 #: The keys the advanced view lets through per destroyed unit (``losses``, FEAT-CAMPAIGN-SITAC-LOSSES): a unit's, plus
 #: ``at`` (the simulation time of the loss), ``time`` (its real time, seconds since 1970 UTC, for the site's timeline) and
-#: ``by`` (a player's name, or ``ai``). ``detected`` decides, and leaves, as for units.
+#: ``by`` (a player's name, or ``ai``), and ``elevation`` (m), the terrain at the wreck (FEAT-CAMPAIGN-SITAC-ELEVATION 01).
+#: ``detected`` decides, and leaves, as for units.
 ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "time", "by",
-                      "detected")
+                      "elevation", "detected")
 #: The players' shop, as the website's campaign panel offers it (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER 06): each item
 #: with its title, price and the targets it applies to now, the zone upgrades with the zones that take them, the
 #: assault orders and their price. A pilot buys from it in game: no secret, but nothing for a visitor to do with.

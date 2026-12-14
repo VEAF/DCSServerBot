@@ -33,6 +33,8 @@ DEFAULT:
       security: {remote: api_key}
     campaign/action:
       security: {remote: api_key}
+    campaign/point:
+      security: {remote: api_key}
 ```
 Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes. `enabled: false` under an endpoint removes the route, as for the other restapi routes.
 
@@ -48,6 +50,7 @@ The plugin has its own optional `config/plugins/campaign.yaml` (see [samples/plu
 | `history.warn_message` | an English sentence | The restore warning; `{time}` is the time left. |
 | `history.discord_channel` | the server's events channel | The Discord channel of the restore warning. |
 | `actions.per_minute` | 6 | [Website actions](#the-websites-actions) a user may run in a sliding minute. |
+| `point.per_minute` | 30 | [Points](#get-campaignpoint) a user may ask DCS in a sliding minute. |
 
 ## Routes
 The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`.
@@ -72,14 +75,14 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
 | top level | `player_side` (always: `blue` or `red`), `weather` (the mission's weather, the ATIS at sea level: `qnh_hpa`, `qnh_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `visibility_m`, `clouds.coverage`, `clouds.base_ft` above sea level), `theatre`, `campaign`, `updated`, `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `losses`, `supply` | the whole block (`player_side` as written, absent from older files) |
-| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `owner`, `waypoint`, `awake`, `capture.side`, `capture_ends`, `rebuilt_at`, `rebuild_kind` (`depot` or `factory`), `assaults` of the players' side only (`[{side, from, at}]`), `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | `public` + `intel` (`level`: `informed` or `detected`, `seconds` left) and `composition` (`[{type, count}]`), written only for a zone the players' side knows | adds `garrison`, `structures`, `capture.seconds`, every side's `assaults`, `bans` (`[{kind, side, ends}]`), ... |
+| zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `elevation` (the terrain at its centre, m), `owner`, `waypoint`, `awake`, `capture.side`, `capture_ends`, `rebuilt_at`, `rebuild_kind` (`depot` or `factory`), `assaults` of the players' side only (`[{side, from, at}]`), `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | `public` + `intel` (`level`: `informed` or `detected`, `seconds` left) and `composition` (`[{type, count}]`), written only for a zone the players' side knows | adds `garrison`, `structures`, `capture.seconds`, every side's `assaults`, `bans` (`[{kind, side, ends}]`), ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
 | convoy | `side`, `from`, `to`, `units` | `public` + `informed` and `route` (its axis), written only for a convoy the players' side knows | whole |
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
-| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), and `detected` as for units | every loss, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), `elevation` (a ground unit's terrain elevation, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
+| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), `elevation` (the terrain at the wreck, m), and `detected` as for units | every loss, whole, tagged |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
@@ -192,6 +195,16 @@ The answer is the mission's: `{key, id, ok, reason, message}`, `reason` one of `
 The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafCampaignEconomy.websiteAction` in the mission); the mission answers `campaignActionResult`, matched by `id`.
 The mission logs every action with the user's name and role in `dcs.log`, and tells the players' side (`<name> (site): ...`).
 
+### `GET /campaign/point`
+`?key=<instance@folder>&user=<website name>&role=<role>&lat=<degrees>&lon=<degrees>`: what DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02), for the website's markpoints and its clicks on an empty point.
+The answer is `{key, elevation, mgrs, latitude, longitude, theatre}`: the terrain elevation in whole metres, DCS's MGRS spelt as in the sitac (`37S BV 12345 67890`), and the latitude and longitude DCS gives back for the point.
+The roles are those of the actions: `advanced`, `controller` and `game_master`; any other is 403 `forbidden`, before the server is asked.
+
+The bot asks the **hook environment** of the campaign's server (`dcsbot.campaignPoint` in `lua/commands.lua`), never the mission: any campaign mission answers, whatever its VEAF version.
+It calls the very functions of the F10 map's coordinates window (DCS `Scripts/UI/coords_info.lua`): `Terrain.convertLatLonToMeters`, `Terrain.GetHeight`, `Terrain.GetMGRScoordinates` and `Terrain.convertMetersToLatLon`.
+`Terrain.GetTerrainConfig('SW_bound')` and `('NE_bound')` (km, as the mission editor reads them) tell a point off the map; `Sim.getCurrentMission().mission.theatre` the map the server runs.
+`coord.LLtoMGRS` and `land.getHeight` belong to the mission's scripting environment, and are not used.
+
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.
 
@@ -214,6 +227,13 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | More actions than `actions.per_minute` | 429 `rate_limited` |
 | Action that could not be handed to DCS | 503 `action_not_sent` |
 | The mission did not answer within 10 s (a mission without VEAF scripts of this version) | 504 `no_answer` |
+| Point from a role that acts on nothing | 403 `forbidden` |
+| Point off the globe, or off the map the server runs | 422 `bad_request`, 422 `outside_theatre` |
+| Point while the campaign's server is not running | 409 `server_not_running` |
+| Point while the server runs another map than the campaign's | 409 `other_theatre` |
+| More points than `point.per_minute` | 429 `rate_limited` |
+| A call of DCS failed on the point | 502 `dcs_error` |
+| The server did not answer a point within 5 s | 504 `no_answer` |
 
 ## How it reads
 * Files are found from `node.instances`: `<instance.missions_dir>\Saves\<folder>\persistent.state`. A folder is a campaign when that file, its second slot `persistent.state.b`, or its `.tmp`, carries the `["sitac"]=` marker.

@@ -1,5 +1,7 @@
 local base 	= _G
 local utils	= base.require("DCSServerBotUtils")
+local Terrain = base.require('terrain')
+local Sim   = base.Sim
 local dcsbot= base.dcsbot
 
 -- Open or renew the live feed of a persistent campaign (VEAF scripts): the mission sends the players' aircraft
@@ -33,4 +35,30 @@ function dcsbot.campaignAction(json)
     local script = 'if veafCampaignEconomy and veafCampaignEconomy.websiteAction then '
         .. 'veafCampaignEconomy.websiteAction({' .. table.concat(parts, ', ') .. '}) end'
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
+end
+
+-- What DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02, plugins/campaign/point.py): the terrain
+-- elevation, the MGRS and the latitude and longitude back, computed here, in the hook environment, with the very calls
+-- of the F10 map's coordinates window (DCS Scripts/UI/coords_info.lua). `inside` says whether the point is within the
+-- map's bounds (the mission editor's SW_bound and NE_bound, in km; true when the map gives none); `theatre` is the map
+-- the server runs. A failing call answers its `error`, at once.
+function dcsbot.campaignPoint(json)
+    log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignPoint()')
+    local msg = { command = 'campaignPoint' }
+    local ok, err = base.pcall(function()
+        local mission = Sim.getCurrentMission()
+        msg.theatre = mission and mission.mission and mission.mission.theatre or nil
+        local x, z = Terrain.convertLatLonToMeters(base.tonumber(json.lat), base.tonumber(json.lon))
+        local sw, ne = Terrain.GetTerrainConfig('SW_bound'), Terrain.GetTerrainConfig('NE_bound')
+        msg.inside = sw == nil or ne == nil or (x >= sw[1] * 1000 and x <= ne[1] * 1000
+            and z >= sw[3] * 1000 and z <= ne[3] * 1000)
+        msg.elevation = Terrain.GetHeight(x, z)
+        msg.mgrs = Terrain.GetMGRScoordinates(x, z)
+        msg.lat, msg.lon = Terrain.convertMetersToLatLon(x, z)
+    end)
+    if not ok then
+        log.write('DCSServerBot', log.ERROR, 'Campaign: campaignPoint() failed: ' .. base.tostring(err))
+        msg.error = base.tostring(err)
+    end
+    utils.sendBotTable(msg, json.channel)
 end
