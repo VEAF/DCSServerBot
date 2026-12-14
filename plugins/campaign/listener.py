@@ -24,3 +24,8 @@ class CampaignListener(EventListener["Campaign"]):
     async def campaignRefresh(self, server: Server, data: dict) -> None:
         if server.instance:
             await self.plugin.service.refreshed(server.instance.name, data)
+
+    @event(name="campaignActionResult")
+    async def campaignActionResult(self, server: Server, data: dict) -> None:
+        # the answer of a website action (``actions.py``), matched to its request by id
+        self.plugin.service.answers.answer(data)

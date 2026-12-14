@@ -409,6 +409,12 @@ ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "rout
 #: ``by`` (a player's name, or ``ai``). ``detected`` decides, and leaves, as for units.
 ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "time", "by",
                       "detected")
+#: The players' shop, as the website's campaign panel offers it (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER 06): each item
+#: with its title, price and the targets it applies to now, the zone upgrades with the zones that take them, the
+#: assault orders and their price. A pilot buys from it in game: no secret, but nothing for a visitor to do with.
+ADVANCED_SHOP_ITEM_KEYS = ("id", "title", "price")
+ADVANCED_SHOP_TARGET_KEYS = ("name", "title")
+ADVANCED_SHOP_ORDER_KEYS = ("from", "to")
 
 
 def _path(value: Any) -> list[Any]:
@@ -460,6 +466,28 @@ def _advanced_supply(side: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _advanced_shop(shop: dict[str, Any]) -> dict[str, Any]:
+    """The players' shop, listed keys only."""
+    items = []
+    for item in shop.get("items") or []:
+        if isinstance(item, dict):
+            entry = {k: item[k] for k in ADVANCED_SHOP_ITEM_KEYS if k in item}
+            if "targets" in item:
+                entry["targets"] = _pick_all(item["targets"], ADVANCED_SHOP_TARGET_KEYS)
+            items.append(entry)
+    out: dict[str, Any] = {
+        "items": items,
+        "upgrades": _pick_all(shop.get("upgrades"), ADVANCED_SHOP_ITEM_KEYS),
+        "upgrade_zones": _pick_all(shop.get("upgrade_zones"), ADVANCED_SHOP_TARGET_KEYS),
+    }
+    assaults = shop.get("assaults")
+    if isinstance(assaults, dict):
+        out["assaults"] = {"orders": _pick_all(assaults.get("orders"), ADVANCED_SHOP_ORDER_KEYS)}
+        if "price" in assaults:
+            out["assaults"]["price"] = assaults["price"]
+    return out
+
+
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
     """The public view, plus the detected units and losses, the players' side part of the supply (both optional), and the
     intelligence on zones and convoys.
@@ -479,6 +507,8 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
     supply = block.get("supply")
     if isinstance(supply, dict) and isinstance(supply.get(own), dict):
         out["supply"] = {own: _advanced_supply(supply[own])}
+    if isinstance(block.get("shop"), dict):
+        out["shop"] = _advanced_shop(block["shop"])
     return out
 
 

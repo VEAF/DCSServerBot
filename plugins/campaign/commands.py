@@ -32,7 +32,7 @@ class Campaign(Plugin[CampaignListener]):
         #: what this instance's include appended to the app — the only thing an unload can remove
         self._included: list[Any] = []
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
-                                       server_ops=self._server_ops)
+                                       server_ops=self._server_ops, send_action=self._send_action)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -69,6 +69,19 @@ class Campaign(Plugin[CampaignListener]):
             await server.send_to_dcs({"command": "campaignRealtimeLease", "seconds": seconds})
         except Exception as error:  # the route answers 503; the bot goes on
             self.log.warning(f"campaign: {instance_name}: cannot send the live lease: {error}")
+            return False
+        return True
+
+    async def _send_action(self, instance_name: str, request: dict[str, Any]) -> bool:
+        """Hand a website action to the mission of an instance's server (``lua/commands.lua``)."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        if server is None:
+            return False
+        try:
+            await server.send_to_dcs({"command": "campaignAction", **request})
+        except Exception as error:  # the route answers 503; the bot goes on
+            self.log.warning(f"campaign: {instance_name}: cannot send a website action: {error}")
             return False
         return True
 
