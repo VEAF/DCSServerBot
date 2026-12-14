@@ -260,10 +260,16 @@ class CampaignService:
         self.feed.open_lease(info.name, lease)
         return {"key": found.key, "lease_seconds": lease}
 
-    async def live(self, key: str | None, server_name: str | None, campaign: str | None) -> dict[str, Any]:
-        """The last live tables of a campaign's mission, while its lease runs."""
+    async def live(self, key: str | None, server_name: str | None, campaign: str | None, view: str = "full"
+                   ) -> dict[str, Any]:
+        """The last live tables of a campaign's mission, while its lease runs, in ``view`` (``full`` for the game
+        master, ``advanced`` for the controller: the players' side is read from the campaign's save)."""
         found, info = self._find(key, server_name, campaign)
-        return {"key": found.key, **self.feed.view(info.name)}
+        tables = self.feed.view(info.name)
+        if view != "full":
+            read = await self.reader.read(found.state_path)
+            tables = reader.live_view_of(tables, view, reader.player_side_of(read.block))
+        return {"key": found.key, **tables}
 
     async def refreshed(self, instance: str, data: dict[str, Any]) -> None:
         """A save holding a capture was just written (``campaignRefresh``): noted for the live route, and the
@@ -275,6 +281,10 @@ class CampaignService:
                     await self.reader.read(campaign.state_path)
                 except reader.CampaignError:
                     pass  # /campaign/sitac says why when it is asked
+
+
+#: The views the live routes serve: the game master's and the controller's; never the public one.
+LIVE_VIEWS = "^(advanced|full)$"
 
 
 def _error(error: reader.CampaignError) -> JSONResponse:
@@ -303,14 +313,17 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
             return _error(error)
 
     def refused(request: Request) -> JSONResponse | None:
-        # the live routes are the game master's: never with no credential, whatever restapi.yaml says
+        # the live routes are the game master's and the controller's: never with no credential, whatever
+        # restapi.yaml says
         if getattr(request.state, "auth_scheme", None) == "none":
             return JSONResponse({"reason": "forbidden", "detail": "the live feed needs a credential"}, status_code=403)
         return None
 
     async def lease_route(request: Request, key: str | None = Query(default=None),
                           server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
-                          seconds: int = Query(default=live.DEFAULT_LEASE_SECONDS, ge=1, le=live.MAX_LEASE_SECONDS)):
+                          seconds: int = Query(default=live.DEFAULT_LEASE_SECONDS, ge=1, le=live.MAX_LEASE_SECONDS),
+                          view: str = Query(default="full", pattern=LIVE_VIEWS)):
+        # ``view`` changes nothing to the lease (one per mission, whoever asks): only ``public`` is refused, a 422
         if (refusal := refused(request)) is not None:
             return refusal
         try:
@@ -319,11 +332,12 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
             return _error(error)
 
     async def live_route(request: Request, key: str | None = Query(default=None),
-                         server_name: str | None = Query(default=None), campaign: str | None = Query(default=None)):
+                         server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
+                         view: str = Query(default="full", pattern=LIVE_VIEWS)):
         if (refusal := refused(request)) is not None:
             return refusal
         try:
-            return await service.live(key, server_name, campaign)
+            return await service.live(key, server_name, campaign, view)
         except reader.CampaignError as error:
             return _error(error)
 
@@ -355,11 +369,11 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/sitac"))])
     if enabled("campaign/live/lease"):
         router.add_api_route("/campaign/live/lease", lease_route, methods=["POST"], tags=["Campaign"],
-                             summary="Open or renew the live feed of a campaign's mission (game master).",
+                             summary="Open or renew the live feed of a campaign's mission (game master or controller).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/live/lease"))])
     if enabled("campaign/live"):
         router.add_api_route("/campaign/live", live_route, methods=["GET"], tags=["Campaign"],
-                             summary="The last live positions of a campaign's mission (game master).",
+                             summary="The last live positions of a campaign's mission (full or advanced view).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/live"))])
     if enabled("campaign/history/restore"):
         router.add_api_route("/campaign/history/restore", restore_route, methods=["POST"], tags=["Campaign"],

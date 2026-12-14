@@ -109,19 +109,28 @@ The plugin reads the instance's campaigns at once, so the next `/campaign/sitac`
 The rates are the mission's settings (`dynamic.realtime` of the campaign); the bot has none.
 
 ### `POST /campaign/live/lease`
-Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), and `seconds` (1 to 300, default 60; anything else is a 422).
+Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), `seconds` (1 to 300, default 60; anything else is a 422), and `view` (`full`, the default, or `advanced`; `public` is a 422). The view changes nothing to the lease: there is one per mission, whoever asks.
 Answer: `{key, lease_seconds}`.
 409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
 
 ### `GET /campaign/live`
-Parameters: the campaign, as above.
+Parameters: the campaign, as above, and `view`: `full` (the default) or `advanced`; `public` is a 422.
 Answer: `{key, lease_seconds_left, players, aircraft, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
 `players`, `aircraft` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
 
-**Game master only.** The website calls both routes only for a game master; as for the views, the bot trusts it and checks nothing more than the key.
+**Game master and controller only.** The website calls both routes only for a game master (`view=full`) or a controller, the GCI or air traffic controller (`view=advanced`); as for the views, the bot trusts it and checks nothing more than the key.
 A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
-The live tables are the `full` view's: every unit, whatever its `detected` tag.
+The `full` live tables are whole: every unit, whatever its `detected` tag.
+The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save:
+
+| table | `advanced` |
+|---|---|
+| `players` | the players' side only (`coalition`), with the public player keys plus `name`, `heading`, `speed` |
+| `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
+| `units` | the same rule and keys as `aircraft` |
+
+`detected` never leaves, and an entry of the other side without the tag counts as not detected.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
 ## The save history

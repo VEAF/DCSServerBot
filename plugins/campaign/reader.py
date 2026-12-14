@@ -480,6 +480,26 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: What the advanced live table lets through (FEAT-CAMPAIGN-SITAC-CONTROLLER 02): a player's keys of the public view
+#: plus the unit's ``name``, ``heading`` and ``speed``; an aircraft's and a ground unit's keys of the advanced view
+#: plus ``name``.
+LIVE_PLAYER_KEYS = PUBLIC_PLAYER_KEYS + ("name", "heading", "speed")
+LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
+
+
+def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
+    """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
+    the players of the players' side ``own``, and the aircraft and ground units an advanced pilot knows (``_known``),
+    whitelisted, the ``detected`` tag dropped.  Any other view is refused upstream, never served."""
+    if view == "full":
+        return tables
+    players = [p for p in tables.get("players") or [] if isinstance(p, dict) and p.get("coalition") == own]
+    return {**tables,
+            "players": _pick_all(players, LIVE_PLAYER_KEYS),
+            "aircraft": _pick_with_path(_known(tables.get("aircraft"), own), LIVE_UNIT_KEYS),
+            "units": _pick_with_path(_known(tables.get("units"), own), LIVE_UNIT_KEYS)}
+
+
 def view_of(block: dict[str, Any], view: str) -> dict[str, Any]:
     """The block as a view shows it; an unknown view is the public one (never more)."""
     if view == "full":
