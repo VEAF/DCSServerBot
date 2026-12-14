@@ -20,7 +20,7 @@ DEFAULT_WARN_MESSAGE = ("The campaign will be restored to an earlier save in {ti
 
 class Campaign(Plugin[CampaignListener]):
     """Serves persistent-campaign state files through the REST API (``/campaign/list``, ``/campaign/sitac``), and
-    the live feed a game master asks for (``/campaign/live/lease``, ``/campaign/live``), and the save history: a copy
+    the live feed a game master or a controller asks for (``/campaign/live/lease``, ``/campaign/live``), and the save history: a copy
     of each new save (``history.directory``) and the restore of a copy (``/campaign/history/restore``).
 
     The routes share the restapi plugin's prefix, key and per-endpoint levels.

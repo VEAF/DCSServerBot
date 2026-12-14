@@ -298,3 +298,67 @@ def test_a_refresh_reads_the_instances_campaigns_at_once(service, world):
     asyncio.run(service.refreshed("inst1", {"captures": [{"zone": "Tal Rifaat", "side": "blue"}]}))
     assert calls and all(p.parent.parent == world.root / "inst1" / "Missions" / "Saves" for p in calls)
     assert service.feed.view("inst1")["refresh"]["seq"] == 1
+
+
+# ------------------------------------------------------------------------------ the advanced live table (controller)
+
+
+def live_get(client, **params):
+    return client.get("/serverapi/campaign/live", params={"key": CAMPAIGN, **params}, headers=HEAD)
+
+
+def plane(name, side="red", detected=None):
+    entry = {"name": name, "side": side, "kind": "aircraft", "type": "MiG-29A", "group": "CAP", "lat": 36, "lon": 37,
+             "mgrs": "37S BV 1 2", "zone": "Anadan", "altitude": 6000, "heading": 270, "speed": 220, "secret": 1}
+    if detected is not None:
+        entry["detected"] = detected
+    return entry
+
+
+def test_the_advanced_live_table_keeps_only_the_detected_enemy_aircraft(client, service):
+    lease(client, view="advanced")
+    service.feed.on_players("inst1", {"players": [player()], "aircraft": [
+        plane("seen", detected=True), plane("unseen", detected=False), plane("untagged"),
+        plane("ours", side="blue", detected=False)]})
+    body = live_get(client, view="advanced").json()
+    assert [a["name"] for a in body["aircraft"]] == ["seen", "ours"]
+    assert body["aircraft"][0] == {k: v for k, v in plane("seen", detected=True).items() if k != "secret"}
+
+
+def test_the_advanced_live_table_keeps_the_players_of_both_sides_whitelisted(client, service):
+    # as the public and advanced views of the save do: the enemy's human pilots are public already
+    lease(client)
+    enemy = {**player("Red"), "coalition": "red"}
+    service.feed.on_players("inst1", {"players": [{**player(), "extra": 1}, enemy]})
+    body = live_get(client, view="advanced").json()
+    assert body["players"] == [player(), enemy]
+
+
+@pytest.mark.parametrize("view", ["advanced", "full"])
+def test_the_live_route_says_which_view_it_served(client, view):
+    assert live_get(client, view=view).json()["view"] == view
+    assert live_get(client).json()["view"] == "full"
+
+
+def test_the_advanced_live_table_keeps_our_ground_units_and_the_detected_enemy_ones(client, service):
+    lease(client)
+    ours = {**unit("ours"), "side": "blue", "detected": False}
+    hidden = {**unit("hidden"), "detected": False}
+    service.feed.on_units("inst1", {"pass": 1, "first": 1, "count": 3, "total": 3, "last": True,
+                                    "units": [unit("seen"), hidden, ours]})
+    body = live_get(client, view="advanced").json()
+    assert [u["name"] for u in body["units"]] == ["seen", "ours"]
+    assert body["units"][0]["detected"] is True
+
+
+def test_the_full_live_table_is_still_whole(client, service):
+    lease(client)
+    service.feed.on_players("inst1", {"players": [player()], "aircraft": [plane("unseen", detected=False)]})
+    assert live_get(client).json()["aircraft"] == [plane("unseen", detected=False)]
+    assert live_get(client, view="full").json()["aircraft"] == [plane("unseen", detected=False)]
+
+
+def test_the_public_view_has_no_live_table(client, world):
+    assert live_get(client, view="public").status_code == 422
+    assert lease(client, view="public").status_code == 422
+    assert world.sent == []

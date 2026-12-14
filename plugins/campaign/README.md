@@ -1,5 +1,5 @@
 # Plugin Campaign
-Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk, and the [live feed](#the-live-feed) a game master asks for.
+Serves persistent-campaign state files through the [REST API](../restapi/README.md), so that a website can draw the campaign map (zones, front line, territory, ...) without reading the DCS machine's disk, and the [live feed](#the-live-feed) a game master or a controller asks for.
 It also keeps a [history of the saves](#the-save-history) off the DCS server, and restores a copy on request.
 
 A persistent campaign saves itself to `<missions_dir>\Saves\<folder>\persistent.state`, a Lua data literal; newer builds write it in turn to two slots, `persistent.state` and `persistent.state.b` (see [How it reads](#how-it-reads)).
@@ -75,8 +75,8 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s) (the `detected` tag does not leave) | every unit, whole, tagged |
-| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`) (the `detected` tag does not leave) | every loss, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
+| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), and `detected` as for units | every loss, whole, tagged |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
@@ -93,7 +93,7 @@ A save file cut in the middle of a multi-byte character (a player's name) is a c
 
 ## The live feed
 The state file is written once a minute: asking for it faster shows nothing new.
-For a game master who wants to follow the aircraft as they fly, the mission also sends positions straight to the bot, **only while a lease is open**.
+For a game master or a controller (GCI, air traffic control) who wants to follow the aircraft as they fly, the mission also sends positions straight to the bot, **only while a lease is open**.
 The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-Tools, FEAT-CAMPAIGN-SITAC-REALTIME); a mission without them ignores the lease.
 
 1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
@@ -109,19 +109,29 @@ The plugin reads the instance's campaigns at once, so the next `/campaign/sitac`
 The rates are the mission's settings (`dynamic.realtime` of the campaign); the bot has none.
 
 ### `POST /campaign/live/lease`
-Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), and `seconds` (1 to 300, default 60; anything else is a 422).
+Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), `seconds` (1 to 300, default 60; anything else is a 422), and `view` (`full`, the default, or `advanced`; `public` is a 422). The view changes nothing to the lease: there is one per mission, whoever asks.
 Answer: `{key, lease_seconds}`.
 409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
 
 ### `GET /campaign/live`
-Parameters: the campaign, as above.
-Answer: `{key, lease_seconds_left, players, aircraft, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
+Parameters: the campaign, as above, and `view`: `full` (the default) or `advanced`; `public` is a 422.
+Answer: `{key, view, lease_seconds_left, players, aircraft, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
 `players`, `aircraft` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
+`view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
 `refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
 
-**Game master only.** The website calls both routes only for a game master; as for the views, the bot trusts it and checks nothing more than the key.
+**Game master and controller only.** The website calls both routes only for a game master (`view=full`) or a controller, the GCI or air traffic controller (`view=advanced`); as for the views, the bot trusts it and checks nothing more than the key.
 A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
-The live tables are the `full` view's: every unit, whatever its `detected` tag.
+The `full` live tables are whole: every unit, whatever its `detected` tag.
+The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save:
+
+| table | `advanced` |
+|---|---|
+| `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed` |
+| `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
+| `units` | the same rule and keys as `aircraft` |
+
+An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
 ## The save history

@@ -1,4 +1,5 @@
-"""The live feed of a running campaign, in memory: what the mission sends while a game master's lease is open.
+"""The live feed of a running campaign, in memory: what the mission sends while a lease is open (asked for by a
+game master or a controller).
 
 The mission (VEAF scripts, ``veafCampaign``) sends nothing until the bot opens a lease (``campaignRealtimeLease``,
 forwarded to ``veafCampaign.realtimeLease(seconds)``).  While the lease runs it sends, through
