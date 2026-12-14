@@ -489,3 +489,39 @@ def test_route_without_credential_gets_public_only(tmp_path, view, status):
     app.include_router(make_router(CampaignService(infos, lambda: {}), verifier, "/serverapi"))
     r = TestClient(app).get("/serverapi/campaign/sitac", params={"key": f"inst1@{GOOD}", "view": view})
     assert r.status_code == status
+
+
+# ------------------------------------------------------------- the air stock (VMCT FEAT-CAMPAIGN-AIR-ECONOMY)
+
+
+def air_block():
+    """Both stocks per side, the air production in the supply, and a red side concentrating on Aleppo."""
+    block = new_block()
+    block["sides"]["blue"].update({"air": 300})
+    block["sides"]["red"].update({"air": 4321, "priority_base": "Aleppo"})
+    block["supply"]["blue"].update({"air_stock": 300, "air_per_hour": 480})
+    block["supply"]["red"].update({"air_stock": 4321, "air_per_hour": 720})
+    return block
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_the_players_air_stock_leaves_beside_their_ground_stock_and_the_enemy_s_stays_home(view):
+    out = reader.view_of(air_block(), view)
+    assert out["sides"] == {"blue": {"resources": 600, "credits": 1915, "stock": 111, "air": 300}}
+    assert "4321" not in str(out)
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_the_priority_base_is_for_the_game_master_only(view):
+    assert "priority_base" not in str(reader.view_of(air_block(), view))
+
+
+def test_the_advanced_supply_gives_the_players_air_stock_and_production():
+    blue = reader.advanced_view(air_block())["supply"]["blue"]
+    assert (blue["air_stock"], blue["air_per_hour"]) == (300, 480)
+
+
+def test_full_gives_both_sides_air_and_the_priority_base():
+    out = reader.view_of(air_block(), "full")
+    assert out["sides"]["red"]["air"] == 4321 and out["sides"]["red"]["priority_base"] == "Aleppo"
+    assert out["supply"]["red"]["air_per_hour"] == 720
