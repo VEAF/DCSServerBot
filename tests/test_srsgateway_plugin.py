@@ -413,6 +413,22 @@ def test_a_gateway_that_answers_again_is_said_once(caplog):
     assert "answers again" in caplog.text
 
 
+def test_a_failing_gateway_is_not_asked_again_at_each_live_tick():
+    # a gateway that times out would otherwise hold every live read (one a second) for the whole timeout
+    async def body(gateway):
+        gateway.status = 503
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        answers = await _transponders(gateway, plugin, times=1)
+        # past the success cache, within the failure back-off
+        for port, (at, found) in list(plugin._transponders.items()):
+            plugin._transponders[port] = (at - 2, found)
+        answers += await _transponders(gateway, plugin, times=1)
+        return answers, gateway.requests
+
+    answers, requests = run(body)
+    assert answers == [None, None] and len(requests) == 1
+
+
 def test_a_slow_gateway_gives_none():
     async def body(gateway):
         gateway.delay = 3

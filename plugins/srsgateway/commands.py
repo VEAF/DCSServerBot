@@ -31,6 +31,9 @@ MAX_DETAIL = 300
 CONTENT_TYPES = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg'}
 #: seconds a server's transponder list is reused: each controller's page asks the campaign's live route every second
 TRANSPONDERS_CACHE_SECONDS = 1.0
+#: after a failure, the gateway is asked again only this much later: a gateway that times out would otherwise hold
+#: every live read of the campaign map (one a second) for the whole timeout
+TRANSPONDERS_RETRY_SECONDS = 30.0
 #: the most the live route waits for the gateway's transponders (``transponders_timeout`` in the yaml)
 DEFAULT_TRANSPONDERS_TIMEOUT = 2.0
 
@@ -253,7 +256,7 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         (``unit_id``) and its crew's SRS ``names``.
 
         Reused for ``TRANSPONDERS_CACHE_SECONDS``; a gateway that cannot answer is logged once, until it answers
-        again.
+        again, and asked again only after ``TRANSPONDERS_RETRY_SECONDS``.
 
         Returns:
             The gateway's list, or None when it cannot tell (not configured, an error, no answer in time).
@@ -266,8 +269,10 @@ class SrsGateway(Plugin[SrsGatewayListener]):
             return None
         now = time.monotonic()
         cached = self._transponders.get(port)
-        if cached is not None and now - cached[0] < TRANSPONDERS_CACHE_SECONDS:
-            return cached[1]
+        if cached is not None:
+            keep = TRANSPONDERS_CACHE_SECONDS if cached[1] is not None else TRANSPONDERS_RETRY_SECONDS
+            if now - cached[0] < keep:
+                return cached[1]
         found: list[dict] | None = None
         problem = None
         timeout = aiohttp.ClientTimeout(total=float(config.get('transponders_timeout', DEFAULT_TRANSPONDERS_TIMEOUT)))

@@ -82,7 +82,7 @@ The [campaign plugin](../campaign/README.md#the-transponders-from-srs) asks this
 The plugin asks the gateway `GET /transponders?srs_port=<port>`, with the key, and hands over its `transponders` list: one per aircraft lit, with `unit_id` (the aircraft's DCS object id), `names` (its crew's SRS names), the codes and `ident`.
 
 - A list is reused for 1 s: each controller's page asks the live route every second.
-- The live route waits `transponders_timeout` seconds at most (2 by default); then, or on any error, the list is unknown and the live table goes on without transponders.
+- The live route waits `transponders_timeout` seconds at most (2 by default); then, or on any error, the list is unknown and the live table goes on without transponders. After a failure the gateway is asked again 30 s later only, so a gateway down does not slow the live table at each read.
 - A gateway that cannot answer is logged once (`WARNING srsgateway: <server>: transponders not read, …`), and once again when it answers (`INFO … the gateway answers again with the transponders.`).
 - A gateway older than this route answers 404: logged once in the same way.
 
