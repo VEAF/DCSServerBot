@@ -56,7 +56,7 @@ class World:
 
     def instances(self):
         return [
-            InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", self.status),
+            InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", self.status, private=True),
             InstanceInfo("inst2", str(self.root / "inst2" / "Missions"), None, None),
         ]
 
@@ -104,6 +104,9 @@ def test_list(client, world):
     assert row["kind"] == "veaf" and row["server_status"] == "Running" and row["updated_at"].endswith("Z")
     other = rows[f"inst2@{GOOD}"]
     assert other["server_name"] == "inst2" and other["server_status"] == "Unknown"
+    # a server with a password makes its campaigns private (FEAT-CAMPAIGN-SITAC-ACCESS); the password stays here
+    assert row["private"] is True and other["private"] is False
+    assert all("password" not in str(entry) for entry in r.json())
 
 
 def test_list_config_filters(client, world):

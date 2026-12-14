@@ -34,7 +34,8 @@ class Campaign(Plugin[CampaignListener]):
         self._included: list[Any] = []
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
                                        server_ops=self._server_ops, send_action=self._send_action,
-                                       ask_point=self._ask_point, fetch_transponders=self._transponders)
+                                       ask_point=self._ask_point, fetch_transponders=self._transponders,
+                                       discord_level=self._discord_level)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -57,9 +58,20 @@ class Campaign(Plugin[CampaignListener]):
                 missions_dir=instance.missions_dir,
                 server_name=server.name if server else None,
                 # Status.RUNNING -> "Running", as the bot spells it (Status.value)
-                server_status=server.status.value if server else None
+                server_status=server.status.value if server else None,
+                # a server with a password is private: only members and cadets join it (FEAT-CAMPAIGN-SITAC-ACCESS);
+                # an instance with no server cannot say, and is never opened wider than private
+                private=server is None or bool(server.settings.get('password'))
             ))
         return infos
+
+    async def _discord_level(self, discord_id: int) -> int | None:
+        """The level the veafpilots table gives a Discord id, the one ``veaf-pilots.txt`` is written from; None
+        without the veafpilots plugin."""
+        veafpilots = self.bot.cogs.get('VeafPilots')
+        if veafpilots is None:
+            return None
+        return await veafpilots.level_of_discord_id(discord_id)
 
     async def _send_lease(self, instance_name: str, seconds: int) -> bool:
         """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``)."""

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
 __all__ = [
-    'Link', 'MemberInfo', 'Pilot', 'Diff', 'level_for_roles', 'compute_pilots', 'render_lua',
+    'Link', 'MemberInfo', 'Pilot', 'Diff', 'level_for_roles', 'level_of_member', 'compute_pilots', 'render_lua',
     'parse_pilots_file', 'diff_pilots', 'exception_report', 'write_if_changed'
 ]
 
@@ -64,6 +64,32 @@ def level_for_roles(roles: Iterable[tuple[int, str]], role_levels: Mapping[str, 
                 if best is None or level > best[0]:
                     best = (int(level), role_name)
     return best
+
+
+def level_of_member(roles: Iterable[tuple[int, str]], ucids: Iterable[str], role_levels: Mapping[str, int],
+                    exceptions: Mapping[str, Mapping]) -> int | None:
+    """The level a Discord member acts at, by the rule ``compute_pilots`` writes to the file; None without any.
+
+    The website asks it for a user it knows by his Discord login (VMCT FEAT-CAMPAIGN-SITAC-ACCESS), so the
+    level is the same on the website and in game:
+
+    * each of the member's verified UCIDs gets what ``compute_pilots`` gives it: the exception on that UCID
+      when there is one, else the level of the member's roles;
+    * a member with several UCIDs acts at the highest of them;
+    * a member with no verified UCID acts at the level of his roles: the website knows him by his login,
+      not by a link.
+    """
+    roles = tuple(roles)
+    best = level_for_roles(roles, role_levels)
+    role_level = best[0] if best else None
+    levels = []
+    for ucid in ucids:
+        entry = (exceptions or {}).get(ucid)
+        levels.append(int(entry['level']) if entry is not None else role_level)
+    if not levels:
+        levels.append(role_level)
+    known = [level for level in levels if level is not None]
+    return max(known) if known else None
 
 
 def compute_pilots(links: Iterable[Link], members: Mapping[int, MemberInfo],

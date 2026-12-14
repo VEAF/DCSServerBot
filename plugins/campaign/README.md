@@ -56,10 +56,11 @@ The plugin has its own optional `config/plugins/campaign.yaml` (see [samples/plu
 The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`.
 
 ### `/campaign/list`
-`[{key, server_name, instance, campaign, theatre, kind, updated_at, server_status}]`.
+`[{key, server_name, instance, campaign, theatre, kind, updated_at, server_status, private}]`.
 `key` is `<instance>@<folder>`. `kind` is `veaf`. `updated_at` is the file time in ISO 8601 UTC.
 `server_status` is the bot's status of the instance's server (`Running`, `Paused`, `Shutdown`, ... or `Unknown`).
 `theatre` comes from the state (read through the cache) and is `null` when the state cannot be read.
+`private` is `true` when the instance's DCS server has a password (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): only members and cadets join it, so the website opens the campaign to them only; `false` otherwise. The password itself never leaves the bot.
 
 ### `/campaign/sitac`
 Parameters: `key=<instance>@<folder>`, or `server_name=<server or instance name>&campaign=<folder>`; and `view=public|advanced|full` (default `public`, anything else is a 422).
@@ -190,16 +191,18 @@ A failure at any step leaves the before-restore copy, and both slots whole (each
 
 ## The website's actions
 A website user acts in the running mission (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER): a VEAF marker command at a point of the map, or an action of the players' campaign menu (the shop, a zone upgrade, the assault order).
-**The bot is a thin adapter**: it maps the role the website sends to a VEAF security level, bounds the rate per user, and hands the request to the mission, which runs it through the same functions as in game (`veafCampaignEconomy.websiteAction`) and answers.
+**The bot is a thin adapter**: it gives the website user a VEAF security level, bounds the rate per user, and hands the request to the mission, which runs it through the same functions as in game (`veafCampaignEconomy.websiteAction`) and answers.
+
+The level is the one the user has **in game** (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): the website says whether he has the base level (`pilot`) and sends his Discord id; the bot reads the level of that id in the table [`veafpilots`](../veafpilots/README.md) writes `veaf-pilots.txt` from — the roles of `config/plugins/veafpilots.yaml`, and the exception on any of his verified UCIDs (`veafpilots.level_of_discord_id`). One table for DCS and the website.
 
 | Website role (`role`) | VEAF level | What it reaches |
 |---|---|---|
-| `advanced`, `controller` | 1 (a known pilot) | the marker commands a pilot types without a password, the shop |
-| `game_master` | 90 (admin) | every marker command, `_task` included |
-| anything else (`public`, ...) | none | 403 `forbidden`, before the mission |
+| `pilot`, `controller` | the veafpilots level of `discord_id` (Membre VEAF 10, DCS Admin 50, DCS Super Admin 99, an exception), 0 without any, without `discord_id`, without the `veafpilots` plugin, or when it cannot be read | 0: the commands open to every player in game (the shop, the open marker commands); above, what that level allows in game |
+| `game_master` | 90 (admin), whatever his Discord roles | every marker command, `_task` included |
+| anything else (`public`, `advanced`, ...) | none | 403 `forbidden`, before the mission |
 
 ### `POST /campaign/action`
-`?key=<instance@folder>&user=<website name>&role=<role>`, and a JSON body:
+`?key=<instance@folder>&user=<website name>&role=<role>&discord_id=<the user's Discord id, optional>`, and a JSON body:
 - `{"kind": "marker", "lat": 36.5, "lon": 37.1, "text": "-smoke red"}`: a marker command at that point;
 - `{"kind": "campaign", "action": "buy", "item": "intel", "target": "Anadan"}`, `{"kind": "campaign", "action": "upgrade", "upgrade": "sa15", "zone": "Minakh"}` or `{"kind": "campaign", "action": "assault", "from": "Minakh", "to": "Tal Rifaat"}`: the campaign menu, paid from the players' side credits.
 
@@ -211,7 +214,7 @@ The mission logs every action with the user's name and role in `dcs.log`, and te
 ### `GET /campaign/point`
 `?key=<instance@folder>&user=<website name>&role=<role>&lat=<degrees>&lon=<degrees>`: what DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02), for the website's markpoints and its clicks on an empty point.
 The answer is `{key, elevation, mgrs, latitude, longitude, theatre}`: the terrain elevation in whole metres, DCS's MGRS spelt as in the sitac (`37S BV 12345 67890`), and the latitude and longitude DCS gives back for the point.
-The roles are those of the actions: `advanced`, `controller` and `game_master`; any other is 403 `forbidden`, before the server is asked.
+The roles are those of the actions: `pilot`, `controller` and `game_master`; any other is 403 `forbidden`, before the server is asked.
 
 The bot asks the **hook environment** of the campaign's server (`dcsbot.campaignPoint` in `lua/commands.lua`), never the mission: any campaign mission answers, whatever its VEAF version.
 It calls the very functions of the F10 map's coordinates window (DCS `Scripts/UI/coords_info.lua`): `Terrain.convertLatLonToMeters`, `Terrain.GetHeight`, `Terrain.GetMGRScoordinates` and `Terrain.convertMetersToLatLon`.
@@ -236,6 +239,7 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | Restore on a campaign whose server this node does not run | 409 `server_unknown` |
 | Action from a role that acts on nothing | 403 `forbidden` |
 | Action with a bad kind, action or field | 422 `bad_request` |
+| Action with a `discord_id` that is not 1 to 20 digits | 422 |
 | Action while the campaign's server is not running | 409 `server_not_running` |
 | More actions than `actions.per_minute` | 429 `rate_limited` |
 | Action that could not be handed to DCS | 503 `action_not_sent` |
