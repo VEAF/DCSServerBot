@@ -5,8 +5,9 @@ The mission (VEAF scripts, ``veafCampaign``) sends nothing until the bot opens a
 forwarded to ``veafCampaign.realtimeLease(seconds)``).  While the lease runs it sends, through
 ``dcsbot.sendBotTable``:
 
-- ``campaignLivePlayers``: ``{time, players, aircraft}``, the players' aircraft and the enemy AI aircraft in flight,
-  every second by default;
+- ``campaignLivePlayers``: ``{time, players, aircraft, weapons}``, the players' aircraft, the enemy AI aircraft in
+  flight and the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS), every second by
+  default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
   pass is complete when its ``last`` batch arrives, and only complete passes are served;
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
@@ -32,6 +33,9 @@ class _Feed:
     players_at: float | None = None
     #: the enemy AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``)
     aircraft: list[Any] = field(default_factory=list)
+    #: the missiles, bombs and rocket salvos in flight, sent with the players (``weapons`` of ``campaignLivePlayers``):
+    #: the game master's only, ``reader.live_view_of`` drops them from any other view
+    weapons: list[Any] = field(default_factory=list)
     units: list[Any] = field(default_factory=list)
     units_at: float | None = None
     units_pass: int | None = None
@@ -79,6 +83,8 @@ class LiveFeed:
         feed.players = players if isinstance(players, list) else []
         aircraft = data.get("aircraft")
         feed.aircraft = aircraft if isinstance(aircraft, list) else []
+        weapons = data.get("weapons")
+        feed.weapons = weapons if isinstance(weapons, list) else []
         feed.players_at = self._clock()
 
     def on_units(self, instance: str, data: dict[str, Any]) -> None:
@@ -123,6 +129,7 @@ class LiveFeed:
             "lease_seconds_left": round(feed.lease_until - now, 1) if leased and feed.lease_until else 0,
             "players": feed.players if players_fresh else [],
             "aircraft": feed.aircraft if players_fresh else [],
+            "weapons": feed.weapons if players_fresh else [],
             "players_age_seconds": age(feed.players_at) if players_fresh else None,
             "units": feed.units if units_fresh else [],
             "units_age_seconds": age(feed.units_at) if units_fresh else None,

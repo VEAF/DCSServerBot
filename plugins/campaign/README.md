@@ -75,7 +75,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
-| top level | `player_side` (always: `blue` or `red`), `weather` (the mission's weather, the ATIS at sea level: `qnh_hpa`, `qnh_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `visibility_m`, `clouds.coverage`, `clouds.base_ft` above sea level), `theatre`, `campaign`, `updated`, `started` (the real time the mission run started: a new value is a restart), `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `losses`, `supply` | the whole block (`player_side` as written, absent from older files) |
+| top level | `player_side` (always: `blue` or `red`), `weather` (the mission's weather, the ATIS at sea level: `qnh_hpa`, `qnh_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `visibility_m`, `clouds.coverage`, `clouds.base_ft` above sea level), `theatre`, `campaign`, `updated`, `started` (the real time the mission run started: a new value is a restart), `zones`, `connections`, `front`, `territory`, `bullseye`, `convoys`, `players`, `support`, `sides` | `public` + `units`, `losses`, `supply` | the whole block (`player_side` as written, absent from older files), `impacts` included |
 | zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `elevation` (the terrain at its centre, m), `owner`, `waypoint`, `awake`, `capture.side`, `capture_ends`, `rebuilt_at`, `rebuild_kind` (`depot` or `factory`), `assaults` of the players' side only (`[{side, from, at}]`), `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | `public` + `intel` (`level`: `informed` or `detected`, `seconds` left) and `composition` (`[{type, count}]`), written only for a zone the players' side knows | adds `garrison`, `structures`, `capture.seconds`, every side's `assaults`, `bans` (`[{kind, side, ends}]`), ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
 | convoy | `side`, `from`, `to`, `units` | `public` + `informed` and `route` (its axis), written only for a convoy the players' side knows | whole |
@@ -84,6 +84,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
 | `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), `elevation` (a ground unit's terrain elevation, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
 | `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), `elevation` (the terrain at the wreck, m), and `detected` as for units | every loss, whole, tagged |
+| `impacts` | absent | absent | where the missiles, bombs and rocket salvos of the running mission ended (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS): `lat`, `lon`, `mgrs`, `altitude`, `elevation`, `at`, `time`, `firedAt`, `type`, `name`, `category`, `shooter`, `shooterType`, `side`, `count`, and `target` (`type`, `side`, `player`) when DCS said what it hit; until the end of the running mission, never across missions |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
@@ -107,7 +108,7 @@ The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-To
 1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
 2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafCampaign.realtimeLease(seconds)` in the mission environment.
 3. While the lease runs, the mission sends through `dcsbot.sendBotTable`, and this plugin's listener keeps in memory (never on disk) the last table of each:
-   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees true) and `speed` (ground speed, m/s), and for a players' side pilot `fuel` (a fraction of a full internal tank) and `weapons` (`{name, count, kind}` each);
+   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees true) and `speed` (ground speed, m/s), and for a players' side pilot `fuel` (a fraction of a full internal tank) and `weapons` (`{name, count, kind}` each); and, as the table's own `weapons`, the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS): `id` (the same through the weapon's flight), `latitude`, `longitude`, `altitude`, `heading`, `speed`, `type` (DCS's), `name` (its display name), `category` (`missile`, `bomb` or `rocket`), `shooter` (the player's name, else the unit's), `shooterType`, `side` and `count` (a salvo's rockets);
    - `campaignLiveUnits` `{time, pass, first, count, total, last, units}`: the ground units, every 3 s by default, a batch at a time, in the `units` shape of the `sitac` block plus `name`. The units of a pass are served once its `last` batch is in; a pass cut short is dropped.
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
@@ -123,8 +124,8 @@ Answer: `{key, lease_seconds}`.
 
 ### `GET /campaign/live`
 Parameters: the campaign, as above, and `view`: `full` (the default) or `advanced`; `public` is a 422.
-Answer: `{key, view, lease_seconds_left, players, aircraft, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
-`players`, `aircraft` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
+Answer: `{key, view, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
+`players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
 `refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
 
@@ -138,6 +139,7 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 | `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed`; the players' side ones also with `fuel`, `weapons` (`name`, `count`, `kind`) and `iff` (below), never an enemy one; never `objectId` |
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
+| `weapons` | always empty: the weapons in flight are the game master's only (David, 2026-12-10), a shot shown to a pilot would give away what he cannot see |
 
 An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
 

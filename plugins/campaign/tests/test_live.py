@@ -393,3 +393,49 @@ def test_the_advanced_live_ground_units_carry_heading_speed_and_threat(client, s
     body = live_get(client, view="advanced").json()
     assert (body["units"][0]["heading"], body["units"][0]["speed"], body["units"][0]["threat"]) == (87.5, 0, 24000)
     assert (body["units"][1]["heading"], body["units"][1]["speed"]) == (12.0, 9.5)
+
+
+# ------------------------------------------------------------------------------ weapons in flight (FEAT-CAMPAIGN-SITAC-WEAPONS)
+
+
+def weapon(number=1, side="blue"):
+    return {"id": number, "type": "AGM_88", "name": "AGM-88C HARM", "category": "missile", "shooter": "Zip",
+            "shooterType": "F-16C_50", "side": side, "count": 1, "latitude": 36.5, "longitude": 37.0,
+            "altitude": 6000, "heading": 90, "speed": 600}
+
+
+def test_the_weapons_in_flight_travel_with_the_players(feed, clock):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player()], "weapons": [weapon(1), weapon(2, "red")]})
+    assert feed.view("inst1")["weapons"] == [weapon(1), weapon(2, "red")]
+    feed.on_players("inst1", {"players": [player()]})  # a table with none: the last ones are forgotten
+    assert feed.view("inst1")["weapons"] == []
+
+
+def test_without_a_lease_no_weapon_is_served(feed, clock):
+    feed.on_players("inst1", {"players": [player()], "weapons": [weapon()]})
+    assert feed.view("inst1")["weapons"] == []
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player()], "weapons": [weapon()]})
+    clock.now += 61
+    assert feed.view("inst1")["weapons"] == []
+
+
+def test_odd_weapons_are_an_empty_list(feed):
+    feed.open_lease("inst1", 60)
+    feed.on_players("inst1", {"players": [player()], "weapons": "junk"})
+    assert feed.view("inst1")["weapons"] == []
+
+
+def test_the_game_master_sees_every_weapon_in_flight(client, service):
+    lease(client)
+    service.feed.on_players("inst1", {"players": [player()], "weapons": [weapon(1), weapon(2, "red")]})
+    assert live_get(client).json()["weapons"] == [weapon(1), weapon(2, "red")]
+    assert live_get(client, view="full").json()["weapons"] == [weapon(1), weapon(2, "red")]
+
+
+def test_the_controller_sees_no_weapon_in_flight(client, service):
+    # the game master's only (David, 2026-12-10): a shot shown to a pilot would give away what he cannot see
+    lease(client, view="advanced")
+    service.feed.on_players("inst1", {"players": [player()], "weapons": [weapon(1), weapon(2, "red")]})
+    assert live_get(client, view="advanced").json()["weapons"] == []
