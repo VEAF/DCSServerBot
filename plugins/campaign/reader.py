@@ -388,10 +388,11 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 
 
 #: The keys the advanced view lets through, per unit and per part of a side's supply (whitelists, as in public).
-#: ``detected`` is not listed: the tag decides what leaves and never leaves itself.
+#: ``detected`` decides what leaves (``_known``) and leaves too: it reveals nothing, an enemy entry that leaves is
+#: ``detected = true``, and the website's profiles show an enemy unit only with it (FEAT-CAMPAIGN-SITAC-CONTROLLER).
 #: ``altitude`` (m), ``heading`` (degrees) and ``speed`` (m/s) belong to the enemy aircraft (``kind = "aircraft"``).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
-                      "altitude", "heading", "speed")
+                      "altitude", "heading", "speed", "detected")
 #: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
 #: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
 #: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
@@ -405,8 +406,9 @@ ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
 ADVANCED_DELIVERY_KEYS = ("zone", "source", "how", "phase", "eta", "cost", "route")
 #: The keys the advanced view lets through per destroyed unit (``losses``, FEAT-CAMPAIGN-SITAC-LOSSES): a unit's, plus
 #: ``at`` (the simulation time of the loss), ``time`` (its real time, seconds since 1970 UTC, for the site's timeline) and
-#: ``by`` (a player's name, or ``ai``). ``detected`` decides, as for units.
-ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "time", "by")
+#: ``by`` (a player's name, or ``ai``). ``detected`` decides, and leaves, as for units.
+ADVANCED_LOSS_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "at", "time", "by",
+                      "detected")
 
 
 def _path(value: Any) -> list[Any]:
@@ -432,7 +434,7 @@ def _known(entries: Any, own: str) -> list[dict[str, Any]]:
 
 
 def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
-    """The units an advanced pilot knows (``_known``); the tag is dropped."""
+    """The units an advanced pilot knows (``_known``), whitelisted."""
     return _pick_with_path(_known(units, own), ADVANCED_UNIT_KEYS)
 
 
@@ -490,7 +492,7 @@ LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
 def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
     the players of the players' side ``own``, and the aircraft and ground units an advanced pilot knows (``_known``),
-    whitelisted, the ``detected`` tag dropped.  Any other view is refused upstream, never served."""
+    whitelisted.  Any other view is refused upstream, never served."""
     if view == "full":
         return tables
     players = [p for p in tables.get("players") or [] if isinstance(p, dict) and p.get("coalition") == own]

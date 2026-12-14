@@ -75,8 +75,8 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s) (the `detected` tag does not leave) | every unit, whole, tagged |
-| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`) (the `detected` tag does not leave) | every loss, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
+| `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), and `detected` as for units | every loss, whole, tagged |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
@@ -130,7 +130,7 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
 
-`detected` never leaves, and an entry of the other side without the tag counts as not detected.
+An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
 ## The save history

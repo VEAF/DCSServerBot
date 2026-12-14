@@ -93,10 +93,10 @@ def test_public_has_the_blue_stock_only():
     assert "7654321" not in str(out) and "250" not in str(out["sides"])
 
 
-def test_advanced_drops_undetected_red_units_and_the_tag():
+def test_advanced_drops_undetected_red_units_and_keeps_the_tag():
     out = reader.advanced_view(new_block())
     assert groups(out["units"]) == ["blue assault 1", "red seen"]  # untagged red counts as undetected
-    assert all("detected" not in u for u in out["units"])
+    assert out["units"][1]["detected"] is True  # the website's advanced profile shows an enemy unit only with it
     assert out["units"][0]["route"] == [[36.5, 36.9], [36.45, 36.93]]
     assert "red hidden" not in str(out)
 
@@ -115,7 +115,7 @@ def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_i
     assert groups(out)[-1] == "CAP seen" and "CAP hidden" not in groups(out)
     seen = out[-1]
     assert (seen["altitude"], seen["heading"], seen["speed"], seen["kind"]) == (7000, 270, 250, "aircraft")
-    assert "detected" not in seen and "secret" not in seen
+    assert seen["detected"] is True and "secret" not in seen
     assert "units" not in reader.public_view(block)
 
 
@@ -137,7 +137,7 @@ def test_losses_are_all_in_full_ours_and_the_detected_ones_in_advanced_and_none_
     assert reader.view_of(block, "full")["losses"][2]["detected"] is False
     out = reader.advanced_view(block)["losses"]
     assert groups(out) == ["blue lost", "red seen dead"]
-    assert all("detected" not in entry for entry in out)
+    assert out[1]["detected"] is True
     assert "losses" not in reader.public_view(block)
 
 
@@ -147,7 +147,7 @@ def test_advanced_losses_are_a_whitelist():
     out = reader.advanced_view(block)["losses"]
     assert out == [{"side": "red", "kind": "garrison", "type": "T-72B", "role": "heavy_armor",
                     "group": "red seen dead", "lat": 36.4, "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo",
-                    "at": 4810.5, "time": 1765648800, "by": "Zip"}]
+                    "at": 4810.5, "time": 1765648800, "by": "Zip", "detected": True}]
 
 
 def test_red_campaign_advanced_losses_keep_red_and_detected_blue():
@@ -192,7 +192,7 @@ def test_advanced_is_a_whitelist_for_units_and_supply():
     out = reader.advanced_view(block)
     assert "newSecret" not in str(out) and "health" not in str(out)
     assert out["supply"]["blue"]["deliveries"][0]["route"] == [[36.9, 35.4], [36.5, 36.9]]
-    assert set(out["units"][0]) == {"side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route"}
+    assert set(out["units"][0]) == {"side", "kind", "type", "group", "lat", "lon", "mgrs", "zone", "route", "detected"}
     block["units"][0]["role"] = "heavy_armor"  # the unit's family, for the map's icon
     assert reader.advanced_view(block)["units"][0]["role"] == "heavy_armor"
     full = reader.view_of(block, "full")
@@ -440,7 +440,8 @@ def test_route_advanced(client):
     body = sitac(client, "advanced")
     assert body["view"] == "advanced"
     assert groups(body["sitac"]["units"]) == ["blue assault 1", "red seen"]
-    assert "red hidden" not in str(body) and "detected" not in str(body["sitac"]["units"])
+    assert "red hidden" not in str(body)
+    assert [u["detected"] for u in body["sitac"]["units"]] == [True, True]
     assert set(body["sitac"]["supply"]) == {"blue"}
     assert body["sitac"]["supply"]["blue"]["routes"][1] == {"zone": "Tal Rifaat", "cut_off": True}
     assert "red" not in body["sitac"]["sides"] and "7654321" not in str(body["sitac"])

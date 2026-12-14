@@ -322,7 +322,7 @@ def test_the_advanced_live_table_keeps_only_the_detected_enemy_aircraft(client, 
         plane("ours", side="blue", detected=False)]})
     body = live_get(client, view="advanced").json()
     assert [a["name"] for a in body["aircraft"]] == ["seen", "ours"]
-    assert body["aircraft"][0] == {k: v for k, v in plane("seen").items() if k != "secret"}  # no `detected`, no extra key
+    assert body["aircraft"][0] == {k: v for k, v in plane("seen", detected=True).items() if k != "secret"}
 
 
 def test_the_advanced_live_table_keeps_the_players_side_only(client, service):
@@ -341,7 +341,7 @@ def test_the_advanced_live_table_keeps_our_ground_units_and_the_detected_enemy_o
                                     "units": [unit("seen"), hidden, ours]})
     body = live_get(client, view="advanced").json()
     assert [u["name"] for u in body["units"]] == ["seen", "ours"]
-    assert all("detected" not in u for u in body["units"])
+    assert body["units"][0]["detected"] is True
 
 
 def test_the_full_live_table_is_still_whole(client, service):
