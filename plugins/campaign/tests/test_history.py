@@ -121,6 +121,16 @@ def test_a_copy_is_compressed_with_its_summary(store):
     assert summary["since_previous"] is None
 
 
+def test_a_summary_keeps_each_side_s_air_stock_not_its_priority_base(store):
+    # VMCT FEAT-CAMPAIGN-AIR-ECONOMY: the air stock is a stock like the others; the priority base is not one
+    text = slot(legacy_text(), 7)
+    block = block_of(text)
+    block["sides"]["red"].update({"air": 120, "priority_base": "Aleppo"})
+    summary = store.take_copy(KEY, text, block, saved_at=T0, now=T0)
+    assert summary is not None
+    assert summary["sides"]["red"] == {"resources": 250, "air": 120}
+
+
 def test_a_copy_identical_to_the_previous_one_is_not_stored(store):
     text = slot(legacy_text(), 7)
     assert store.take_copy(KEY, text, block_of(text), saved_at=T0, now=T0) is not None

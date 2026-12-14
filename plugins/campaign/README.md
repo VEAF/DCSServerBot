@@ -139,7 +139,7 @@ A save that holds the same as the newest copy (its `seq` and keyword aside) is n
 **Tiers.** After each copy the copies are thinned out: the newest copy of each 6-minute slot over the 10 latest slots (the last hour), of each hour over the 12 latest hours (11 copies: the current hour is in the first tier), of each day over the 30 latest days.
 About 51 copies per campaign.
 
-**Summary** (`<stamp>.json`): `saved_at`, `mission_time` (the block's `updated`), `campaign`, `theatre`, `seq`, `sha256` (of the content), `size`, zones per owner and each zone's owner, each side's `resources`, `stock` and `credits`, units per side, and `since_previous`: the zones that changed hands and the units lost since the previous copy.
+**Summary** (`<stamp>.json`): `saved_at`, `mission_time` (the block's `updated`), `campaign`, `theatre`, `seq`, `sha256` (of the content), `size`, zones per owner and each zone's owner, each side's `resources`, `stock`, `credits` and `air` (its air stock), units per side, and `since_previous`: the zones that changed hands and the units lost since the previous copy.
 
 **Share out of reach.** One warning per campaign, and the copy of that save is lost; the next save is tried again. The campaign is never slowed down.
 
