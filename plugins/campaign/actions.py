@@ -1,9 +1,13 @@
 """The website's actions in a running campaign (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER): a VEAF marker command at a map
 point, or an action of the players' campaign menu (the shop, the zone upgrades, the assault order).
 
-The bot is a thin adapter: it maps the website user's role to a VEAF security level, bounds the rate per user, hands
-the request to the mission (``campaignAction``, run by ``veafCampaignEconomy.websiteAction``) and waits for its answer
+The bot is a thin adapter: it gives the website user a VEAF security level, bounds the rate per user, hands the request
+to the mission (``campaignAction``, run by ``veafCampaignEconomy.websiteAction``) and waits for its answer
 (``campaignActionResult``).  The mission decides everything else, with the same functions as in game.
+
+The level is the one the user has in game (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): the website says whether he has the base
+level (``pilot``, or ``controller``) and gives his Discord id; the bot reads the level of that id in the table the
+``veafpilots`` plugin writes ``veaf-pilots.txt`` from.  The website's game master acts at the admin's level.
 """
 from __future__ import annotations
 
@@ -13,9 +17,14 @@ import uuid
 from collections import deque
 from typing import Any, Callable
 
-#: The VEAF security level each website role acts at (``veafSecurity.LEVEL_*``): the advanced pilot and the controller
-#: type what a known pilot types; the game master what an admin does.  A role not listed acts at no level: refused.
-ROLE_LEVELS = {"advanced": 1, "controller": 1, "game_master": 90}
+#: The website's roles that act in the mission: the base pilot, the controller (a base pilot with scope tools), and the
+#: game master.  Any other role acts on nothing: refused.
+PILOT_ROLES = ("pilot", "controller")
+GAME_MASTER_ROLE = "game_master"
+#: The game master acts at the admin's level (``veafSecurity.LEVEL_ADMIN``), whatever his Discord roles.
+GAME_MASTER_LEVEL = 90
+#: A base pilot the veafpilots table gives no level acts at 0: the commands open to any player in game (the shop).
+BASE_LEVEL = 0
 
 #: The kinds of action, and the campaign menu's actions.
 KINDS = ("marker", "campaign")
@@ -42,19 +51,35 @@ class ActionRefused(Exception):
         self.reason = reason
 
 
-def level_of(role: str | None) -> int | None:
-    """The VEAF level a website role acts at, None when it acts at none."""
-    return ROLE_LEVELS.get(role or "")
+def acts(role: str | None) -> bool:
+    """Whether a website role acts in the mission at all."""
+    return role == GAME_MASTER_ROLE or role in PILOT_ROLES
 
 
-def build_request(user: str, role: str, body: dict[str, Any]) -> dict[str, Any]:
+def level_of(role: str | None, discord_level: int | None = None) -> int | None:
+    """The VEAF level a website role acts at, None when it acts at none.
+
+    The game master: ``GAME_MASTER_LEVEL``.  A pilot or a controller: the level the veafpilots table gives his Discord
+    id, never below ``BASE_LEVEL`` (an exception below 0 still leaves him the open commands, as in game).
+    """
+    if role == GAME_MASTER_ROLE:
+        return GAME_MASTER_LEVEL
+    if role in PILOT_ROLES:
+        return max(discord_level, BASE_LEVEL) if discord_level is not None else BASE_LEVEL
+    return None
+
+
+def build_request(user: str, role: str, body: dict[str, Any], discord_level: int | None = None) -> dict[str, Any]:
     """The table handed to the mission: an id, who asks and at which level, and the action's whitelisted fields.
+
+    ``discord_level`` is the level the veafpilots table gives the user's Discord id (None without any): see
+    ``level_of``.
 
     Raises:
         ActionRefused: 403 ``forbidden`` for a role that acts at no level; 422 ``bad_request`` for a kind, an action
             or a field that is not one.
     """
-    level = level_of(role)
+    level = level_of(role, discord_level)
     if level is None:
         raise ActionRefused(403, "forbidden", f"the role {role!r} acts on nothing in the mission")
     kind = body.get("kind")

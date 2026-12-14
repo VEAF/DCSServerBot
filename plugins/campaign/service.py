@@ -37,6 +37,8 @@ class InstanceInfo:
     server_name: str | None
     #: the bot's status for the server (``Running``, ``Paused``, ``Shutdown`` ...), None when unknown
     server_status: str | None
+    #: True when the DCS server has a password: its campaigns are private (VMCT FEAT-CAMPAIGN-SITAC-ACCESS)
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,8 @@ class CampaignService:
                  limiter: actions.RateLimiter | None = None, answer_seconds: float = actions.ANSWER_SECONDS,
                  ask_point: Callable[[str, float, float], Awaitable[dict[str, Any] | None]] | None = None,
                  point_limiter: actions.RateLimiter | None = None,
-                 fetch_transponders: Callable[[str], Awaitable[list[Any] | None]] | None = None):
+                 fetch_transponders: Callable[[str], Awaitable[list[Any] | None]] | None = None,
+                 discord_level: Callable[[int], Awaitable[int | None]] | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
@@ -71,6 +74,8 @@ class CampaignService:
         self._send_action = send_action
         #: the lit transponders of an instance's SRS pilots (the srsgateway plugin); None when it cannot tell
         self._fetch_transponders = fetch_transponders
+        #: the level the veafpilots table gives a Discord id (the veafpilots plugin); None when it gives none
+        self._discord_level = discord_level
         self.limiter = limiter or actions.RateLimiter()
         #: asks the hook environment of an instance's server what DCS gives for a point; None when it did not answer
         self._ask_point = ask_point
@@ -130,6 +135,7 @@ class CampaignService:
                 "kind": "veaf",
                 "updated_at": reader.iso_utc(mtime) if mtime is not None else None,
                 "server_status": info.server_status or "Unknown",
+                "private": info.private,
             })
         return out
 
@@ -296,18 +302,34 @@ class CampaignService:
 
     # -- the website's actions --------------------------------------------------------------
 
-    async def run_action(self, key: str, user: str, role: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _level_of_discord_id(self, discord_id: int | None) -> int | None:
+        """The level the veafpilots table gives a Discord id; None without an id, without the plugin, or when it cannot
+        be read (logged): the user then acts at the base level, never above it."""
+        if discord_id is None or self._discord_level is None:
+            return None
+        try:
+            return await self._discord_level(discord_id)
+        except Exception as error:  # a lower level, never a refused action nor a higher one
+            log.warning("campaign: cannot read the level of Discord id %s, base level taken: %r", discord_id, error)
+            return None
+
+    async def run_action(self, key: str, user: str, role: str, body: dict[str, Any], discord_id: int | None = None
+                         ) -> dict[str, Any]:
         """Run a website user's action in a campaign's mission and return its answer (FEAT-CAMPAIGN-SITAC-GAME-MASTER).
 
-        The role gives the level (``actions.ROLE_LEVELS``), the rate is bounded per user (``actions.per_minute`` of
+        The role and the user's Discord id give the level (``actions.level_of``: the game master 90, a pilot the level
+        of the veafpilots table, FEAT-CAMPAIGN-SITAC-ACCESS), the rate is bounded per user (``actions.per_minute`` of
         the config), the mission runs the action and answers ``{ok, reason, message}``.
 
         Raises:
             reader.CampaignError: 403 ``forbidden``, 422 ``bad_request``, 404 ``unknown_campaign``, 409
                 ``server_not_running``, 429 ``rate_limited``, 503 ``action_not_sent``, 504 ``no_answer``.
         """
+        discord_level = None
+        if role in actions.PILOT_ROLES:
+            discord_level = await self._level_of_discord_id(discord_id)
         try:
-            request = actions.build_request(user, role, body)
+            request = actions.build_request(user, role, body, discord_level)
         except actions.ActionRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
         found, info = self._find(key, None, None)
@@ -325,8 +347,8 @@ class CampaignService:
             raise reader.CampaignError(504, "no_answer", "the mission did not answer") from error
         finally:
             self.answers.forget(request["id"])
-        log.info("campaign: %s: %s (%s) ran a %s action: %s", found.key, user, role, request["kind"],
-                 "done" if data.get("ok") else f"refused, {data.get('reason')}")
+        log.info("campaign: %s: %s (%s, level %s) ran a %s action: %s", found.key, user, role, request["level"],
+                 request["kind"], "done" if data.get("ok") else f"refused, {data.get('reason')}")
         return {"key": found.key, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
                 "message": data.get("message")}
 
@@ -336,14 +358,14 @@ class CampaignService:
         """DCS's terrain elevation, MGRS and lat/lon of a point, from the server running a campaign
         (FEAT-CAMPAIGN-SITAC-ELEVATION 02): the website's markpoints and clicks on an empty point.
 
-        The role must be one that acts on the map (``actions.ROLE_LEVELS``: advanced pilot and up), the rate is bounded
-        per user (``point.per_minute`` of the config).
+        The role must be one that acts on the map (``actions.acts``: the base pilot and up), the rate is bounded per user
+        (``point.per_minute`` of the config).
 
         Raises:
             reader.CampaignError: 403 ``forbidden``, 422 ``bad_request`` or ``outside_theatre``, 404 ``unknown_campaign``,
                 409 ``server_not_running`` or ``other_theatre``, 429 ``rate_limited``, 502 ``dcs_error``, 504 ``no_answer``.
         """
-        if actions.level_of(role) is None:
+        if not actions.acts(role):
             raise reader.CampaignError(403, "forbidden", f"the role {role!r} gets no point from DCS")
         try:
             point.check_lat_lon(lat, lon)
@@ -448,7 +470,8 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
             return _error(error)
 
     async def action_route(request: Request, key: str = Query(...), user: str = Query(..., min_length=1, max_length=100),
-                           role: str = Query(..., max_length=40)):
+                           role: str = Query(..., max_length=40),
+                           discord_id: str | None = Query(default=None, pattern=r"^\d{1,20}$")):
         # an action changes the mission: never with no credential, whatever restapi.yaml says
         if getattr(request.state, "auth_scheme", None) == "none":
             return JSONResponse({"reason": "forbidden", "detail": "an action needs a credential"}, status_code=403)
@@ -459,7 +482,7 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         if not isinstance(body, dict):
             return JSONResponse({"reason": "bad_request", "detail": "a JSON object is expected"}, status_code=422)
         try:
-            return await service.run_action(key, user, role, body)
+            return await service.run_action(key, user, role, body, int(discord_id) if discord_id else None)
         except reader.CampaignError as error:
             return _error(error)
 

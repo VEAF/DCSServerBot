@@ -250,3 +250,20 @@ def test_a_current_file_not_in_utf8_is_still_compared(tmp_path, caplog):
         asyncio.run(plugin.regenerate('test'))
     assert f'raised: Alpha ({U1}) level 10 -> 50' in caplog.text
     assert f'leaves: Zo' in caplog.text
+
+
+# ------------------------------------------------------------------ one member's level, for the website
+
+def test_a_members_level_reads_his_roles_and_the_exception_on_his_link(tmp_path):
+    plugin = make_plugin(tmp_path, {'exceptions': {U1: {'level': 30}}}, [(U1,)], MEMBERS)
+    assert asyncio.run(plugin.level_of_discord_id(22)) == 30, 'the exception on his verified UCID wins'
+    assert ' '.join(plugin.apool.statements[-1].split()) == (
+        'SELECT ucid FROM players WHERE manual = TRUE AND discord_id = %s AND LENGTH(ucid) = 32')
+    plugin = make_plugin(tmp_path, {}, [], MEMBERS)
+    assert asyncio.run(plugin.level_of_discord_id(11)) == 50, 'no link: the roles alone'
+    assert asyncio.run(plugin.level_of_discord_id(99)) is None, 'unknown in the guild, no link'
+
+
+def test_a_members_level_follows_the_configured_roles(tmp_path):
+    plugin = make_plugin(tmp_path, {'roles': {'Membre VEAF': 20}}, [], MEMBERS)
+    assert asyncio.run(plugin.level_of_discord_id(22)) == 20

@@ -137,7 +137,7 @@ def client(world, verifier):
     return TestClient(app)
 
 
-def ask(client, role="advanced", user="Zip", lat=36.18, lon=37.22, headers=HEAD):
+def ask(client, role="pilot", user="Zip", lat=36.18, lon=37.22, headers=HEAD):
     return client.get("/serverapi/campaign/point", headers=headers,
                       params={"key": CAMPAIGN, "user": user, "role": role, "lat": lat, "lon": lon})
 
@@ -150,12 +150,12 @@ def test_the_route_answers_what_dcs_gives(client, world):
     assert world.asked == [("inst1", 36.18, 37.22)]
 
 
-@pytest.mark.parametrize("role", ["advanced", "controller", "game_master"])
-def test_advanced_pilots_and_up_get_a_point(client, role):
+@pytest.mark.parametrize("role", ["pilot", "controller", "game_master"])
+def test_pilots_and_up_get_a_point(client, role):
     assert ask(client, role=role).status_code == 200
 
 
-@pytest.mark.parametrize("role", ["visitor", "pilot", ""])
+@pytest.mark.parametrize("role", ["visitor", "advanced", ""])
 def test_a_visitor_gets_no_point_and_the_server_is_not_asked(client, world, role):
     r = ask(client, role=role)
     assert (r.status_code, r.json()["reason"]) == (403, "forbidden")

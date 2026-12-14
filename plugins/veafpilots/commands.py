@@ -9,8 +9,8 @@ from pathlib import Path
 from services.bot import DCSServerBot
 from typing import Type
 
-from .generator import (Link, MemberInfo, compute_pilots, diff_pilots, exception_report, parse_pilots_file,
-                        render_lua, write_if_changed)
+from .generator import (Link, MemberInfo, compute_pilots, diff_pilots, exception_report, level_of_member,
+                        parse_pilots_file, render_lua, write_if_changed)
 from .listener import VeafPilotsListener
 
 #: The verified links: a link the player confirmed (/linkme code, or set by an admin), never one the bot
@@ -18,6 +18,11 @@ from .listener import VeafPilotsListener
 VERIFIED_LINKS_SQL = """
     SELECT ucid, discord_id, name FROM players
     WHERE manual = TRUE AND discord_id <> -1 AND LENGTH(ucid) = 32
+"""
+#: The verified links of one Discord member, for the level the website acts at.
+MEMBER_LINKS_SQL = """
+    SELECT ucid FROM players
+    WHERE manual = TRUE AND discord_id = %s AND LENGTH(ucid) = 32
 """
 
 DEFAULT_FILE = os.path.join('%USERPROFILE%', 'Saved Games', 'veaf-pilots.txt')
@@ -112,6 +117,22 @@ class VeafPilots(Plugin[VeafPilotsListener]):
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         self.request_regeneration(f'member {member.display_name} left')
+
+    # ---------------------------------------------------------------------------- one member's level
+
+    async def level_of_discord_id(self, discord_id: int) -> int | None:
+        """The level a Discord member acts at, by the table the file is written from; None without any.
+
+        Asked by the campaign plugin for a website user (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): his Discord roles,
+        and the exception on any of his verified UCIDs, exactly as ``compute_pilots`` reads them.
+        """
+        async with self.apool.connection() as conn:
+            cursor = await conn.execute(MEMBER_LINKS_SQL, (discord_id,))
+            ucids = [row[0] for row in await cursor.fetchall()]
+        member = (await self.bot.get_members({discord_id})).get(discord_id)
+        roles = tuple((role.id, role.name) for role in member.roles) if member else ()
+        config = self.config
+        return level_of_member(roles, ucids, config.get('roles', DEFAULT_ROLES), config.get('exceptions') or {})
 
     # -------------------------------------------------------------------------------- generation
 

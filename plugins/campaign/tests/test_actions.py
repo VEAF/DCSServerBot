@@ -41,12 +41,21 @@ class Clock:
 # ------------------------------------------------------------------------------ the request
 
 
-@pytest.mark.parametrize("role, level", [("advanced", 1), ("controller", 1), ("game_master", 90)])
-def test_each_role_acts_at_its_level(role, level):
-    assert actions.build_request("Zip", role, SMOKE)["level"] == level
+@pytest.mark.parametrize("role, discord_level, level", [
+    ("game_master", None, 90),   # the game master acts at the admin's level, whatever his Discord roles
+    ("game_master", 99, 90),
+    ("pilot", None, 0),          # a base pilot with no level from the Discord roles: the open commands only
+    ("pilot", 10, 10),           # Membre VEAF
+    ("pilot", 50, 50),           # DCS Admin
+    ("pilot", -1, 0),            # an exception below 0 still leaves the open commands, as in game
+    ("controller", None, 0),     # the controller acts as the pilot he is
+    ("controller", 10, 10),
+])
+def test_each_role_acts_at_its_level(role, discord_level, level):
+    assert actions.build_request("Zip", role, SMOKE, discord_level)["level"] == level
 
 
-@pytest.mark.parametrize("role", ["public", "visitor", "", "admin", "GAME_MASTER"])
+@pytest.mark.parametrize("role", ["public", "visitor", "", "admin", "GAME_MASTER", "advanced"])
 def test_a_visitor_or_an_unknown_role_is_refused(role):
     with pytest.raises(actions.ActionRefused) as refused:
         actions.build_request("Zip", role, SMOKE)
@@ -54,10 +63,10 @@ def test_a_visitor_or_an_unknown_role_is_refused(role):
 
 
 def test_the_request_carries_its_fields_and_nothing_else():
-    request = actions.build_request("Zip", "advanced", {**SMOKE, "level": 90, "lua": "os.exit()"})
-    assert request["level"] == 1 and "lua" not in request
+    request = actions.build_request("Zip", "pilot", {**SMOKE, "level": 90, "lua": "os.exit()"})
+    assert request["level"] == 0 and "lua" not in request
     assert {k: request[k] for k in ("user", "role", "kind", "lat", "lon", "text")} == {
-        "user": "Zip", "role": "advanced", "kind": "marker", "lat": 36.5, "lon": 37.1, "text": "-smoke red"}
+        "user": "Zip", "role": "pilot", "kind": "marker", "lat": 36.5, "lon": 37.1, "text": "-smoke red"}
     assert len(request["id"]) == 32
 
 
@@ -120,10 +129,19 @@ class World:
         self.send_ok = True
         self.answer: dict | None = {"ok": True}
         self.service: CampaignService | None = None
+        #: the level the veafpilots table gives a Discord id (``veafpilots.level_of_discord_id``)
+        self.discord_levels: dict[int, int] = {111: 10, 222: 50}
+        self.asked: list[int] = []
         shutil.copytree(FIXTURES, root / "inst1" / "Missions" / "Saves", copy_function=shutil.copy)
 
     def instances(self):
         return [InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", self.status)]
+
+    async def discord_level(self, discord_id):
+        self.asked.append(discord_id)
+        if discord_id == 666:
+            raise RuntimeError("database down")
+        return self.discord_levels.get(discord_id)
 
     async def send_action(self, instance, request):
         self.sent.append((instance, request))
@@ -147,7 +165,8 @@ def verifier():
 @pytest.fixture
 def service(world):
     service = CampaignService(world.instances, lambda: {"actions": {"per_minute": 2}}, send_action=world.send_action,
-                              limiter=actions.RateLimiter(Clock()), answer_seconds=0.2)
+                              limiter=actions.RateLimiter(Clock()), answer_seconds=0.2,
+                              discord_level=world.discord_level)
     world.service = service
     return service
 
@@ -159,9 +178,12 @@ def client(service, verifier):
     return TestClient(app)
 
 
-def act(client, body=None, user="Zip", role="advanced", key=CAMPAIGN, headers=HEAD):
-    return client.post("/serverapi/campaign/action", params={"key": key, "user": user, "role": role},
-                       json=SMOKE if body is None else body, headers=headers)
+def act(client, body=None, user="Zip", role="pilot", key=CAMPAIGN, headers=HEAD, discord_id=None):
+    params = {"key": key, "user": user, "role": role}
+    if discord_id is not None:
+        params["discord_id"] = discord_id
+    return client.post("/serverapi/campaign/action", params=params, json=SMOKE if body is None else body,
+                       headers=headers)
 
 
 def test_the_action_is_handed_to_the_mission_and_its_answer_passed_back(client, world):
@@ -174,7 +196,33 @@ def test_the_action_is_handed_to_the_mission_and_its_answer_passed_back(client, 
     instance, request = world.sent[0]
     assert instance == "inst1" and request["id"] == body["id"]
     assert {k: request[k] for k in ("action", "item", "target", "level")} == {
-        "action": "buy", "item": "intel", "target": "Anadan", "level": 1}
+        "action": "buy", "item": "intel", "target": "Anadan", "level": 0}
+
+
+@pytest.mark.parametrize("role, discord_id, level", [
+    ("pilot", "111", 10),          # Membre VEAF
+    ("pilot", "222", 50),          # DCS Admin
+    ("pilot", "333", 0),           # a cadet: no level from the table, the open commands
+    ("pilot", None, 0),            # no Discord login on the website
+    ("controller", "111", 10),
+    ("game_master", "222", 90),    # the game master is not asked about: 90
+])
+def test_the_level_handed_to_the_mission_comes_from_the_discord_id(client, world, role, discord_id, level):
+    assert act(client, role=role, discord_id=discord_id).status_code == 200
+    assert world.sent[0][1]["level"] == level
+    if role == "game_master" or discord_id is None:
+        assert world.asked == []
+
+
+def test_a_discord_level_that_cannot_be_read_falls_to_the_base_level(client, world):
+    assert act(client, discord_id="666").status_code == 200
+    assert world.sent[0][1]["level"] == 0
+
+
+@pytest.mark.parametrize("discord_id", ["abc", "-1", "1" * 21])
+def test_a_discord_id_that_is_not_one_is_422(client, world, discord_id):
+    assert act(client, discord_id=discord_id).status_code == 422
+    assert world.sent == []
 
 
 def test_a_visitor_is_refused_before_the_mission(client, world):
@@ -214,7 +262,7 @@ def test_no_key_or_a_route_left_open_is_403(client, verifier, world):
 
 
 def test_a_body_that_is_not_an_object_is_422(client, world):
-    r = client.post("/serverapi/campaign/action", params={"key": CAMPAIGN, "user": "Zip", "role": "advanced"},
+    r = client.post("/serverapi/campaign/action", params={"key": CAMPAIGN, "user": "Zip", "role": "pilot"},
                     content=b"[1]", headers={**HEAD, "Content-Type": "application/json"})
     assert r.status_code == 422
     assert world.sent == []

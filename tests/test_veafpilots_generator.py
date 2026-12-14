@@ -20,7 +20,8 @@ import tempfile
 import pytest
 
 from plugins.veafpilots.generator import (Link, MemberInfo, Pilot, compute_pilots, diff_pilots, exception_report,
-                                          level_for_roles, parse_pilots_file, render_lua, write_if_changed)
+                                          level_for_roles, level_of_member, parse_pilots_file, render_lua,
+                                          write_if_changed)
 
 ROLES = {'DCS Super Admin': 99, 'DCS Admin': 50, 'Membre VEAF': 10}
 SUPER, ADMIN, MEMBRE, OTHER = (1, 'DCS Super Admin'), (2, 'DCS Admin'), (3, 'Membre VEAF'), (4, 'DCS Pilot')
@@ -108,6 +109,47 @@ def test_an_exception_on_a_link_without_role_keeps_the_discord_name():
 def test_an_exception_can_take_an_entry_out_of_power():
     pilots = compute_pilots([Link(U1, 11)], {11: MemberInfo('Alpha', (SUPER,))}, ROLES, {U1: {'level': 0}})
     assert pilots[U1].level == 0
+
+
+# ------------------------------------------------------------- a member's level, for the website
+
+@pytest.mark.parametrize('roles, level', [
+    ((MEMBRE,), 10),             # Membre VEAF
+    ((ADMIN, MEMBRE), 50),       # DCS Admin, the highest wins
+    ((SUPER,), 99),
+    ((OTHER,), None),            # a cadet, or any role the table does not list
+    ((), None),                  # unknown in the guild
+])
+def test_a_member_without_a_link_acts_at_his_roles_level(roles, level):
+    assert level_of_member(roles, (), ROLES, {}) == level
+
+
+def test_an_exception_on_the_members_link_wins_up_and_down():
+    exceptions = {U1: {'level': 30}, U2: {'level': 0}}
+    assert level_of_member((OTHER,), (U1,), ROLES, exceptions) == 30
+    assert level_of_member((ADMIN,), (U2,), ROLES, exceptions) == 0
+
+
+def test_an_exception_on_another_ucid_does_not_count():
+    assert level_of_member((MEMBRE,), (U1,), ROLES, {U2: {'level': 90}}) == 10
+
+
+def test_a_member_with_several_links_acts_at_the_highest():
+    assert level_of_member((MEMBRE,), (U1, U2), ROLES, {U1: {'level': 0}}) == 10
+    assert level_of_member((OTHER,), (U1, U2), ROLES, {U2: {'level': 30}}) == 30
+
+
+def test_the_website_and_the_file_give_the_same_level():
+    """The level the website acts at is the one the file gives the member's UCIDs, whatever the case."""
+    links = [Link(U1, 11), Link(U2, 22), Link(U3, 33), Link(U4, 44), Link(FAKE_ADMIN, 44)]
+    members = {11: MemberInfo('Alpha', (ADMIN, MEMBRE)), 22: MemberInfo('Bravo', (MEMBRE,)),
+               33: MemberInfo('Charlie', (OTHER,)), 44: MemberInfo('Delta', (SUPER,))}
+    exceptions = {U2: {'level': 0}, U3: {'level': 30}, FAKE_ADMIN: {'level': 100}}
+    pilots = compute_pilots(links, members, ROLES, exceptions)
+    for discord_id, member in members.items():
+        ucids = [link.ucid for link in links if link.discord_id == discord_id]
+        from_file = max((pilots[u].level for u in ucids if u in pilots), default=None)
+        assert level_of_member(member.roles, ucids, ROLES, exceptions) == from_file, member.display_name
 
 
 # ----------------------------------------------------------------------------------------- the file

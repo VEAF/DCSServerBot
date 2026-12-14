@@ -42,6 +42,13 @@ veafpilots [DRY RUN] exception Somebody (…) level 10: redundant, the roles giv
 The `exception` lines say, for each exception on a UCID the roles already give a level to, whether it is still needed.
 Live (`dry_run: false`), the same lines describe what was just written.
 
+## The same level on the website
+
+The `campaign` plugin asks this plugin the level of a website user, known by his Discord login (`level_of_discord_id`, VMCT FEAT-CAMPAIGN-SITAC-ACCESS).
+The answer follows the rule of the file, through one function (`generator.level_of_member`): the level of his roles, and the exception on any of his verified UCIDs, which wins; with several UCIDs, the highest.
+A member with no verified link gets the level of his roles: the website knows him by his login, not by a link.
+So a role or an exception changed in `config/plugins/veafpilots.yaml` changes the website and the game together.
+
 ## Configuration
 
 As an optional plugin, it is activated in `main.yaml`:
