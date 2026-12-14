@@ -279,8 +279,10 @@ def clean_block(block: dict[str, Any]) -> dict[str, Any]:
 VIEWS = ("public", "advanced", "full")
 
 #: The keys the public view lets through; anything else in the block is dropped by default (whitelist).
-PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "zones", "connections", "front", "territory", "bullseye",
-                   "convoys", "players", "support", "sides")
+#: ``started``: the real time the mission run started (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 16), a new value is a
+#: restart, when the website clears its contact cards.
+PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "started", "zones", "connections", "front", "territory",
+                   "bullseye", "convoys", "players", "support", "sides")
 PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake",
                     # the terrain elevation at its centre, metres (FEAT-CAMPAIGN-SITAC-ELEVATION 01): on every chart
                     "elevation",

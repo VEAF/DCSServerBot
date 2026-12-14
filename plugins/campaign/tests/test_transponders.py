@@ -170,3 +170,7 @@ def test_without_a_gateway_the_live_table_is_as_before(tmp_path, clock):
     service.feed.on_players("inst1", {"players": [player()]})
     [only] = live_get(TestClient(app), view="advanced")["players"]
     assert only == player()
+
+
+def test_the_public_view_says_when_the_mission_run_started():
+    assert reader.public_view({"started": 1765648800})["started"] == 1765648800
