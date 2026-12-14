@@ -46,6 +46,12 @@ schema;element_schema:
       range: {min: 1}
       desc: Seconds to wait for the gateway's answer before giving up. Default 10.
       example: "10"
+    transponders_timeout:
+      type: float
+      nullable: false
+      range: {min: 0.1}
+      desc: Seconds the campaign's live route waits for the gateway's transponders. Default 2.
+      example: "2"
     srs_port:
       type: int
       nullable: false

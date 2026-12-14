@@ -4,6 +4,7 @@ import certifi
 import json
 import logging
 import ssl
+import time
 
 from core import Plugin, PluginInstallationError, Server, ServiceRegistry, ServiceProxy, Status, utils
 from fastapi import FastAPI
@@ -28,6 +29,13 @@ MAX_PENDING = 50
 #: at most this much of the gateway's answer goes to the log
 MAX_DETAIL = 300
 CONTENT_TYPES = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg'}
+#: seconds a server's transponder list is reused: each controller's page asks the campaign's live route every second
+TRANSPONDERS_CACHE_SECONDS = 1.0
+#: after a failure, the gateway is asked again only this much later: a gateway that times out would otherwise hold
+#: every live read of the campaign map (one a second) for the whole timeout
+TRANSPONDERS_RETRY_SECONDS = 30.0
+#: the most the live route waits for the gateway's transponders (``transponders_timeout`` in the yaml)
+DEFAULT_TRANSPONDERS_TIMEOUT = 2.0
 
 
 class SrsGateway(Plugin[SrsGatewayListener]):
@@ -41,6 +49,10 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(MAX_PARALLEL)
         self._tasks: set[asyncio.Task] = set()
+        #: by SRS port, (when asked, the transponders or None): the gateway is asked once a second at most
+        self._transponders: dict[int, tuple[float, list[dict] | None]] = {}
+        #: the SRS ports whose transponders could not be read, logged once until the gateway answers again
+        self._transponders_failing: set[int] = set()
         #: the radio channels of each instance's mission, in memory only
         self.presets = PresetStore()
         self.app: FastAPI | None = None
@@ -237,6 +249,58 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         except aiohttp.ClientError as ex:
             self.log.error(f"srsgateway: {server.name}: {kind}: gateway unreachable: {ex}")
         return False
+
+    async def transponders(self, server: Server) -> list[dict] | None:
+        """The lit transponders of a server's SRS pilots, from the gateway's ``GET /transponders`` (the campaign's
+        contact card, VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 17): one per aircraft, with its DCS object id
+        (``unit_id``) and its crew's SRS ``names``.
+
+        Reused for ``TRANSPONDERS_CACHE_SECONDS``; a gateway that cannot answer is logged once, until it answers
+        again, and asked again only after ``TRANSPONDERS_RETRY_SECONDS``.
+
+        Returns:
+            The gateway's list, or None when it cannot tell (not configured, an error, no answer in time).
+        """
+        config = self.get_config(server)
+        url = (config.get('url') or '').rstrip('/')
+        key = self.api_key(config)
+        port = self.srs_port(server, config) if url and key and config.get('enabled', True) else None
+        if not port:
+            return None
+        now = time.monotonic()
+        cached = self._transponders.get(port)
+        if cached is not None:
+            keep = TRANSPONDERS_CACHE_SECONDS if cached[1] is not None else TRANSPONDERS_RETRY_SECONDS
+            if now - cached[0] < keep:
+                return cached[1]
+        found: list[dict] | None = None
+        problem = None
+        timeout = aiohttp.ClientTimeout(total=float(config.get('transponders_timeout', DEFAULT_TRANSPONDERS_TIMEOUT)))
+        try:
+            async with self.session.get(f"{url}/transponders", params={'srs_port': port},
+                                        headers={'X-API-Key': key}, timeout=timeout) as response:
+                if response.status != 200:
+                    problem = f"HTTP {response.status}: {await self._detail(response)}"
+                else:
+                    body = await response.json()
+                    listed = body.get('transponders') if isinstance(body, dict) else None
+                    if isinstance(listed, list):
+                        found = listed
+                    else:
+                        problem = "unreadable answer"
+        except asyncio.TimeoutError:
+            problem = f"no answer within {timeout.total}s"
+        except (aiohttp.ClientError, ValueError) as ex:
+            problem = f"gateway unreachable or unreadable: {ex}"
+        if problem is not None:
+            if port not in self._transponders_failing:
+                self._transponders_failing.add(port)
+                self.log.warning(f"srsgateway: {server.name}: transponders not read, {problem}")
+        elif port in self._transponders_failing:
+            self._transponders_failing.discard(port)
+            self.log.info(f"srsgateway: {server.name}: the gateway answers again with the transponders.")
+        self._transponders[port] = (now, found)
+        return found
 
     @staticmethod
     async def _detail(response: aiohttp.ClientResponse) -> str:

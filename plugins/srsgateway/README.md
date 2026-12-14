@@ -76,6 +76,16 @@ Every error is logged once and the message is dropped; there is no second try.
 
 The key never appears in the log.
 
+## The transponders
+
+The [campaign plugin](../campaign/README.md#the-transponders-from-srs) asks this plugin for the transponders of a server's SRS pilots, to show them to a controller on the website's real-time SITAC (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 17).
+The plugin asks the gateway `GET /transponders?srs_port=<port>`, with the key, and hands over its `transponders` list: one per aircraft lit, with `unit_id` (the aircraft's DCS object id), `names` (its crew's SRS names), the codes and `ident`.
+
+- A list is reused for 1 s: each controller's page asks the live route every second.
+- The live route waits `transponders_timeout` seconds at most (2 by default); then, or on any error, the list is unknown and the live table goes on without transponders. After a failure the gateway is asked again 30 s later only, so a gateway down does not slow the live table at each read.
+- A gateway that cannot answer is logged once (`WARNING srsgateway: <server>: transponders not read, …`), and once again when it answers (`INFO … the gateway answers again with the transponders.`).
+- A gateway older than this route answers 404: logged once in the same way.
+
 ## The mission's radio channels
 
 A mission built with the VEAF scripts (`veafRadioPresets`) publishes its named radio plan: the channels of its `presets.yaml` (airfields, support, carriers, flights…), with their band.
@@ -149,6 +159,7 @@ DEFAULT:
   allowed_dirs:                          # srsPlay reads sound files from these folders only
     - '%USERPROFILE%\Saved Games\sounds'
   timeout: 10                            # seconds to wait for the gateway's answer (default 10)
+  transponders_timeout: 2                # seconds the campaign's live route waits for the transponders (default 2)
 DCS.server1:
   srs_port: 5002                         # only if the SRS extension of this instance does not give it
   enabled: false                         # this server keeps quiet (default true)

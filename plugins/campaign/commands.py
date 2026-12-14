@@ -34,7 +34,7 @@ class Campaign(Plugin[CampaignListener]):
         self._included: list[Any] = []
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
                                        server_ops=self._server_ops, send_action=self._send_action,
-                                       ask_point=self._ask_point)
+                                       ask_point=self._ask_point, fetch_transponders=self._transponders)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -73,6 +73,15 @@ class Campaign(Plugin[CampaignListener]):
             self.log.warning(f"campaign: {instance_name}: cannot send the live lease: {error}")
             return False
         return True
+
+    async def _transponders(self, instance_name: str) -> list[Any] | None:
+        """The lit transponders of an instance's SRS pilots, through the srsgateway plugin; None without it."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        srs = self.bot.cogs.get('SrsGateway')
+        if server is None or srs is None:
+            return None
+        return await srs.transponders(server)
 
     async def _send_action(self, instance_name: str, request: dict[str, Any]) -> bool:
         """Hand a website action to the mission of an instance's server (``lua/commands.lua``)."""

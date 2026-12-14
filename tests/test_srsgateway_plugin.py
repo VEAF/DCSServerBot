@@ -33,6 +33,8 @@ class FakeGateway:
 
     def __init__(self):
         self.requests: list[dict] = []
+        #: what GET /transponders answers
+        self.transponders: dict = {"srs_port": 5012, "reception": True, "connected": True, "transponders": []}
         self.status = 202
         self.delay = 0.0
         self.runner: web.AppRunner | None = None
@@ -56,10 +58,20 @@ class FakeGateway:
             return web.json_response({"id": "abc", "queued": 0}, status=202)
         return web.json_response({"detail": "nope"}, status=self.status)
 
+    async def _transponders(self, request: web.Request) -> web.Response:
+        self.requests.append({"path": request.path, "key": request.headers.get("X-API-Key"),
+                              "query": dict(request.query)})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.status != 202:
+            return web.json_response({"detail": "nope"}, status=self.status)
+        return web.json_response(self.transponders)
+
     async def start(self):
         app = web.Application()
         app.router.add_post("/say", self._handle)
         app.router.add_post("/play", self._handle)
+        app.router.add_get("/transponders", self._transponders)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -85,6 +97,8 @@ def make_plugin(config):
     plugin._session = None
     plugin._semaphore = asyncio.Semaphore(sg.MAX_PARALLEL)
     plugin._tasks = set()
+    plugin._transponders = {}
+    plugin._transponders_failing = set()
     plugin.get_config = lambda *a, **k: config
     return plugin
 
@@ -335,3 +349,106 @@ def test_an_unexpected_error_does_not_escape(monkeypatch, caplog):
 
     assert asyncio.run(main()) == [False]
     assert "boom" in caplog.text
+
+
+# ------------------------------------------------------------------- transponders (FEAT-CAMPAIGN-SITAC-CONTROLLER 17)
+
+LIT = {"unit_id": 16777729, "unit": "F-16C_50", "names": ["Zip"], "coalition": 2, "mode1": None, "mode2": None,
+       "mode3": "4201", "mode4": False, "ident": True}
+
+
+async def _transponders(gateway, plugin, times=1):
+    try:
+        return [await plugin.transponders(SERVER) for _ in range(times)]
+    finally:
+        if plugin._session:
+            await plugin._session.close()
+
+
+def test_transponders_asks_the_gateway_for_the_servers_srs_port():
+    async def body(gateway):
+        gateway.transponders["transponders"] = [LIT]
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        return await _transponders(gateway, plugin), gateway.requests
+
+    [found], [request] = run(body)
+    assert found == [LIT]
+    assert request == {"path": "/transponders", "key": KEY, "query": {"srs_port": "5012"}}
+
+
+def test_transponders_are_reused_for_a_second():
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        return await _transponders(gateway, plugin, times=3), gateway.requests
+
+    answers, requests = run(body)
+    assert answers == [[], [], []] and len(requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 404, 503])
+def test_a_gateway_error_gives_none_and_is_logged_once(status, caplog):
+    async def body(gateway):
+        gateway.status = status
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        first = await _transponders(gateway, plugin)
+        plugin._transponders.clear()  # the second call asks again
+        return first + await _transponders(gateway, plugin)
+
+    assert run(body) == [None, None]
+    assert caplog.text.count("transponders") == 1
+    assert KEY not in caplog.text
+
+
+def test_a_gateway_that_answers_again_is_said_once(caplog):
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        gateway.status = 503
+        await _transponders(gateway, plugin)
+        plugin._transponders.clear()
+        gateway.status = 202
+        return await _transponders(gateway, plugin)
+
+    with caplog.at_level(logging.INFO):
+        assert run(body) == [[]]
+    assert "answers again" in caplog.text
+
+
+def test_a_failing_gateway_is_not_asked_again_at_each_live_tick():
+    # a gateway that times out would otherwise hold every live read (one a second) for the whole timeout
+    async def body(gateway):
+        gateway.status = 503
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        answers = await _transponders(gateway, plugin, times=1)
+        # past the success cache, within the failure back-off
+        for port, (at, found) in list(plugin._transponders.items()):
+            plugin._transponders[port] = (at - 2, found)
+        answers += await _transponders(gateway, plugin, times=1)
+        return answers, gateway.requests
+
+    answers, requests = run(body)
+    assert answers == [None, None] and len(requests) == 1
+
+
+def test_a_slow_gateway_gives_none():
+    async def body(gateway):
+        gateway.delay = 3
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY, "transponders_timeout": 0.5})
+        return await _transponders(gateway, plugin)
+
+    assert run(body) == [None]
+
+
+@pytest.mark.parametrize("answer", [[], {"transponders": "x"}, "nope"])
+def test_an_unreadable_answer_gives_none(answer):
+    async def body(gateway):
+        gateway.transponders = answer
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        return await _transponders(gateway, plugin)
+
+    assert run(body) == [None]
+
+
+@pytest.mark.parametrize("config", [{"api_key": KEY}, {"url": "http://x"}, {"enabled": False}])
+def test_transponders_without_configuration_give_none(config):
+    plugin = make_plugin(config)
+    assert asyncio.run(plugin.transponders(SERVER)) is None
