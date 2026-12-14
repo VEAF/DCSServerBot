@@ -31,6 +31,8 @@ DEFAULT:
       security: {remote: api_key}
     campaign/history/restore:
       security: {remote: api_key}
+    campaign/action:
+      security: {remote: api_key}
 ```
 Neither route should ever be anonymous: give them a level in `restapi.yaml`, like the `/stats` routes. `enabled: false` under an endpoint removes the route, as for the other restapi routes.
 
@@ -45,6 +47,7 @@ The plugin has its own optional `config/plugins/campaign.yaml` (see [samples/plu
 | `history.guard_frequencies` | `243.0,121.5` | Frequencies (MHz, AM) an admin's restore warning is spoken on. |
 | `history.warn_message` | an English sentence | The restore warning; `{time}` is the time left. |
 | `history.discord_channel` | the server's events channel | The Discord channel of the restore warning. |
+| `actions.per_minute` | 6 | [Website actions](#the-websites-actions) a user may run in a sliding minute. |
 
 ## Routes
 The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`.
@@ -64,7 +67,7 @@ Answer: `{key, server_name, campaign, theatre, kind, view, updated_at, age_secon
 ### The three views
 The bot cannot know who the website's visitor is: it only authenticates the website.
 **The website is trusted**: it asks for the view it grants its user (visitor: `public`, advanced pilot: `advanced`, game master: `full`), with the restapi key. The plugin has no per-key view level, so the key may ask for any view. The only check: a route configured with the level `none` in `restapi.yaml` answers `public` only (403 for `advanced` and `full`).
-The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and the `PUBLIC_*_KEYS` / `ADVANCED_*_KEYS` whitelists). There is no write route and no action: only read levels exist.
+The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and the `PUBLIC_*_KEYS` / `ADVANCED_*_KEYS` whitelists). The views are read levels only; the one write route, [`/campaign/action`](#the-websites-actions), maps the role the website sends to a VEAF level.
 
 | | `public` (visitor) | `advanced` (advanced pilot) | `full` (game master) |
 |---|---|---|---|
@@ -81,7 +84,8 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | supply factory | absent | `zone`, `standing`, `total` | whole |
 | supply route | absent | `zone`, `source`, `kind`, `delay`, `cut_off` | whole |
 | supply delivery | absent | `zone`, `source`, `how`, `phase`, `eta`, `cost`, `route` | whole |
-| not in `public` nor `advanced` | `playerStats`, `ejectedPilots`, `missions` and every other key | same | present |
+| `shop` | absent | the players' shop for the website's campaign panel: `items` (`id`, `title`, `price`, `targets` `[{name, title}]` when it takes one), `upgrades` (`id`, `title`, `price`), `upgrade_zones` (`[{name, title}]`), `assaults` (`price`, `orders` `[{from, to}]`, blue only) | whole |
+| not in `public` nor `advanced` | `playerStats`, `ejectedPilots`, `missions` (each task: `id`, `title`, `kind`, `zone`, `reward`, `description`, and for a game master's task `by` = `gm`, a `defend`'s `ends` in mission time, a `free` one's `text` and `target` `[lat, lon]`) and every other key | same | present |
 
 Public and advanced are **whitelists**, at every level: a field added to the block, to a zone, a convoy, a unit or a delivery later stays private until it is listed here and in `reader.py`.
 A `route` (of a unit, a convoy or a delivery) leaves as its `[lat, lon]` pairs only.
@@ -168,6 +172,26 @@ The website decides who is a game master or an admin; the bot trusts it like it 
 
 A failure at any step leaves the before-restore copy, and both slots whole (each is written to a `.part` file then renamed).
 
+## The website's actions
+A website user acts in the running mission (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER): a VEAF marker command at a point of the map, or an action of the players' campaign menu (the shop, a zone upgrade, the assault order).
+**The bot is a thin adapter**: it maps the role the website sends to a VEAF security level, bounds the rate per user, and hands the request to the mission, which runs it through the same functions as in game (`veafCampaignEconomy.websiteAction`) and answers.
+
+| Website role (`role`) | VEAF level | What it reaches |
+|---|---|---|
+| `advanced`, `controller` | 1 (a known pilot) | the marker commands a pilot types without a password, the shop |
+| `game_master` | 90 (admin) | every marker command, `_task` included |
+| anything else (`public`, ...) | none | 403 `forbidden`, before the mission |
+
+### `POST /campaign/action`
+`?key=<instance@folder>&user=<website name>&role=<role>`, and a JSON body:
+- `{"kind": "marker", "lat": 36.5, "lon": 37.1, "text": "-smoke red"}`: a marker command at that point;
+- `{"kind": "campaign", "action": "buy", "item": "intel", "target": "Anadan"}`, `{"kind": "campaign", "action": "upgrade", "upgrade": "sa15", "zone": "Minakh"}` or `{"kind": "campaign", "action": "assault", "from": "Minakh", "to": "Tal Rifaat"}`: the campaign menu, paid from the players' side credits.
+
+Only these fields go to the mission (texts of 200 characters at most); never raw Lua.
+The answer is the mission's: `{key, id, ok, reason, message}`, `reason` one of `level` (above the user's level), `policy` (reserved or turned off in this mission), `unknown`, `not_run`, `refused` (the shop, or a command such as `_task`, said no; `message` says why, as told in game), `bad_request`, `error`.
+The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafCampaignEconomy.websiteAction` in the mission); the mission answers `campaignActionResult`, matched by `id`.
+The mission logs every action with the user's name and role in `dcs.log`, and tells the players' side (`<name> (site): ...`).
+
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.
 
@@ -184,6 +208,12 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | File older than `stale_seconds` while the server runs | 200, `stale: true`, `age_seconds` |
 | Restore with no `history.directory` | 503 `history_disabled` |
 | Restore on a campaign whose server this node does not run | 409 `server_unknown` |
+| Action from a role that acts on nothing | 403 `forbidden` |
+| Action with a bad kind, action or field | 422 `bad_request` |
+| Action while the campaign's server is not running | 409 `server_not_running` |
+| More actions than `actions.per_minute` | 429 `rate_limited` |
+| Action that could not be handed to DCS | 503 `action_not_sent` |
+| The mission did not answer within 10 s (a mission without VEAF scripts of this version) | 504 `no_answer` |
 
 ## How it reads
 * Files are found from `node.instances`: `<instance.missions_dir>\Saves\<folder>\persistent.state`. A folder is a campaign when that file, its second slot `persistent.state.b`, or its `.tmp`, carries the `["sitac"]=` marker.

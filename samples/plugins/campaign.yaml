@@ -9,3 +9,5 @@ DEFAULT:
     guard_frequencies: '243.0,121.5'  # an admin's restore warning, spoken through the srsgateway plugin
     warn_message: 'The campaign will be restored to an earlier save in {time}: the mission will stop and start again.'
     # discord_channel: 123456789012345678  # default: the server's events channel
+  actions:                          # the website's actions in the mission (POST /campaign/action)
+    per_minute: 6                   # actions a website user may run in a sliding minute

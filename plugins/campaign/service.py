@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import history, live, reader
+from . import actions, history, live, reader
 
 log = logging.getLogger(__name__)
 
@@ -55,13 +55,20 @@ class CampaignService:
 
     def __init__(self, instances: Callable[[], Iterable[InstanceInfo]], config: Callable[[], dict[str, Any]],
                  send_lease: Callable[[str, int], Awaitable[bool]] | None = None, feed: live.LiveFeed | None = None,
-                 server_ops: Callable[[str], ServerOps | None] | None = None):
+                 server_ops: Callable[[str], ServerOps | None] | None = None,
+                 send_action: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
+                 limiter: actions.RateLimiter | None = None, answer_seconds: float = actions.ANSWER_SECONDS):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
         self._send_lease = send_lease
         #: an instance's server, for a restore; None when the instance has none
         self._server_ops = server_ops
+        #: hands a website action to the mission of an instance's server; False when it could not
+        self._send_action = send_action
+        self.limiter = limiter or actions.RateLimiter()
+        self.answers = actions.AnswerBroker()
+        self._answer_seconds = answer_seconds
         self.reader = reader.StateReader()
         self.feed = feed or live.LiveFeed()
         #: by campaign key, the (seq, mtime) of the save last copied: a save is copied once
@@ -273,6 +280,42 @@ class CampaignService:
         # ignore it and serve ``full``)
         return {"key": found.key, "view": view, **tables}
 
+    # -- the website's actions --------------------------------------------------------------
+
+    async def run_action(self, key: str, user: str, role: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Run a website user's action in a campaign's mission and return its answer (FEAT-CAMPAIGN-SITAC-GAME-MASTER).
+
+        The role gives the level (``actions.ROLE_LEVELS``), the rate is bounded per user (``actions.per_minute`` of
+        the config), the mission runs the action and answers ``{ok, reason, message}``.
+
+        Raises:
+            reader.CampaignError: 403 ``forbidden``, 422 ``bad_request``, 404 ``unknown_campaign``, 409
+                ``server_not_running``, 429 ``rate_limited``, 503 ``action_not_sent``, 504 ``no_answer``.
+        """
+        try:
+            request = actions.build_request(user, role, body)
+        except actions.ActionRefused as refused:
+            raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
+        found, info = self._find(key, None, None)
+        if info.server_status not in LEASE_STATUSES or self._send_action is None:
+            raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
+        per_minute = int(((self._config() or {}).get("actions") or {}).get("per_minute", actions.DEFAULT_PER_MINUTE))
+        if not self.limiter.allow(user, per_minute):
+            raise reader.CampaignError(429, "rate_limited", f"{per_minute} actions a minute at most")
+        answer = self.answers.expect(request["id"])
+        try:
+            if not await self._send_action(info.name, request):
+                raise reader.CampaignError(503, "action_not_sent", "the action could not be handed to the mission")
+            data = await asyncio.wait_for(answer, self._answer_seconds)
+        except asyncio.TimeoutError as error:
+            raise reader.CampaignError(504, "no_answer", "the mission did not answer") from error
+        finally:
+            self.answers.forget(request["id"])
+        log.info("campaign: %s: %s (%s) ran a %s action: %s", found.key, user, role, request["kind"],
+                 "done" if data.get("ok") else f"refused, {data.get('reason')}")
+        return {"key": found.key, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
+                "message": data.get("message")}
+
     async def refreshed(self, instance: str, data: dict[str, Any]) -> None:
         """A save holding a capture was just written (``campaignRefresh``): noted for the live route, and the
         instance's campaigns read at once, so that the next sitac request finds them parsed."""
@@ -355,6 +398,22 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         except reader.CampaignError as error:
             return _error(error)
 
+    async def action_route(request: Request, key: str = Query(...), user: str = Query(..., min_length=1, max_length=100),
+                           role: str = Query(..., max_length=40)):
+        # an action changes the mission: never with no credential, whatever restapi.yaml says
+        if getattr(request.state, "auth_scheme", None) == "none":
+            return JSONResponse({"reason": "forbidden", "detail": "an action needs a credential"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"reason": "bad_request", "detail": "a JSON object is expected"}, status_code=422)
+        try:
+            return await service.run_action(key, user, role, body)
+        except reader.CampaignError as error:
+            return _error(error)
+
     # like restapi: an endpoint switched off (``endpoints.<path>.enabled: false``) is not mounted at all
     policy = getattr(verifier, "policy", None)
 
@@ -381,4 +440,8 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         router.add_api_route("/campaign/history/restore", restore_route, methods=["POST"], tags=["Campaign"],
                              summary="Restore a copy of a campaign's save history (game master or admin).",
                              dependencies=[Depends(verifier.legacy_dependency(path="campaign/history/restore"))])
+    if enabled("campaign/action"):
+        router.add_api_route("/campaign/action", action_route, methods=["POST"], tags=["Campaign"],
+                             summary="Run a website user's action in a campaign's mission (marker command, campaign menu).",
+                             dependencies=[Depends(verifier.legacy_dependency(path="campaign/action"))])
     return router
