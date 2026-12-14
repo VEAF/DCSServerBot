@@ -362,3 +362,34 @@ def test_the_public_view_has_no_live_table(client, world):
     assert live_get(client, view="public").status_code == 422
     assert lease(client, view="public").status_code == 422
     assert world.sent == []
+
+
+# ------------------------------------------------------------- the controller's scope (FEAT-CAMPAIGN-SITAC-CONTROLLER B)
+
+
+WEAPONS = [{"name": "AIM-120C", "count": 4, "kind": "missile", "secret": 1}, {"name": "GBU-12", "count": 2, "kind": "bomb"}]
+
+
+def test_the_advanced_live_table_gives_our_pilots_fuel_and_weapons_and_never_the_enemys(client, service):
+    lease(client, view="advanced")
+    ours = {**player(), "fuel": 0.42, "weapons": WEAPONS}
+    # VMCT never sends them for an enemy pilot: the cut drops them anyway
+    enemy = {**player("Red"), "coalition": "red", "fuel": 0.9, "weapons": WEAPONS}
+    service.feed.on_players("inst1", {"players": [ours, enemy]})
+    body = live_get(client, view="advanced").json()
+    assert body["players"][0]["fuel"] == 0.42
+    assert body["players"][0]["weapons"] == [{"name": "AIM-120C", "count": 4, "kind": "missile"},
+                                             {"name": "GBU-12", "count": 2, "kind": "bomb"}]
+    assert "fuel" not in body["players"][1] and "weapons" not in body["players"][1]
+    full = live_get(client, view="full").json()
+    assert full["players"][0]["weapons"] == WEAPONS
+
+
+def test_the_advanced_live_ground_units_carry_heading_speed_and_threat(client, service):
+    lease(client, view="advanced")
+    sam = {**unit("sam"), "kind": "garrison", "type": "Kub 2P25 ln", "heading": 87.5, "speed": 0, "threat": 24000}
+    convoy = {**unit("truck"), "kind": "convoy", "heading": 12.0, "speed": 9.5}
+    service.feed.on_units("inst1", {"pass": 1, "first": 1, "count": 2, "total": 2, "last": True, "units": [sam, convoy]})
+    body = live_get(client, view="advanced").json()
+    assert (body["units"][0]["heading"], body["units"][0]["speed"], body["units"][0]["threat"]) == (87.5, 0, 24000)
+    assert (body["units"][1]["heading"], body["units"][1]["speed"]) == (12.0, 9.5)

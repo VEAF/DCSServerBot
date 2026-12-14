@@ -78,7 +78,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), `heading` (degrees), `speed` (m/s), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
 | `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), and `detected` as for units | every loss, whole, tagged |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
 | supply factory | absent | `zone`, `standing`, `total` | whole |
@@ -103,7 +103,7 @@ The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-To
 1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
 2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafCampaign.realtimeLease(seconds)` in the mission environment.
 3. While the lease runs, the mission sends through `dcsbot.sendBotTable`, and this plugin's listener keeps in memory (never on disk) the last table of each:
-   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees from the map's north) and `speed` (m/s);
+   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees true) and `speed` (ground speed, m/s), and for a players' side pilot `fuel` (a fraction of a full internal tank) and `weapons` (`{name, count, kind}` each);
    - `campaignLiveUnits` `{time, pass, first, count, total, last, units}`: the ground units, every 3 s by default, a batch at a time, in the `units` shape of the `sitac` block plus `name`. The units of a pass are served once its `last` batch is in; a pass cut short is dropped.
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
@@ -131,7 +131,7 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 
 | table | `advanced` |
 |---|---|
-| `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed` |
+| `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed`; the players' side ones also with `fuel` and `weapons` (`name`, `count`, `kind`), never an enemy one |
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
 

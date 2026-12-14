@@ -526,3 +526,16 @@ def test_full_gives_both_sides_air_and_the_priority_base():
     out = reader.view_of(air_block(), "full")
     assert out["sides"]["red"]["air"] == 4321 and out["sides"]["red"]["priority_base"] == "Aleppo"
     assert out["supply"]["red"]["air_per_hour"] == 720
+
+
+def test_ground_heading_speed_and_threat_leave_in_advanced_and_full_and_no_unit_in_public():
+    # FEAT-CAMPAIGN-SITAC-CONTROLLER 06, 07 and 12: every unit's true heading and ground speed, an air defence unit's reach
+    block = new_block()
+    block["units"][1].update({"heading": 271.4, "speed": 0, "threat": 3000})
+    block["units"][0].update({"heading": 45.0, "speed": 8.3})
+    out = reader.advanced_view(block)["units"]
+    assert (out[0]["heading"], out[0]["speed"]) == (45.0, 8.3) and "threat" not in out[0]
+    assert (out[1]["heading"], out[1]["speed"], out[1]["threat"]) == (271.4, 0, 3000)
+    full = reader.view_of(block, "full")["units"]
+    assert (full[1]["heading"], full[1]["speed"], full[1]["threat"]) == (271.4, 0, 3000)
+    assert "units" not in reader.public_view(block)
