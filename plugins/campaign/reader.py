@@ -20,6 +20,8 @@ from typing import Any, Iterable
 
 from lupa import LuaRuntime
 
+from . import transponders
+
 log = logging.getLogger(__name__)
 
 CAMPAIGN_SEPARATOR = "@"
@@ -300,7 +302,11 @@ PUBLIC_MISSION_WEATHER_KEYS = ("qnh_hpa", "qnh_inhg", "temperature_c", "wind_fro
                                "wind_mps", "calm", "visibility_m")
 PUBLIC_TERRITORY_KEYS = ("zone", "owner", "polygon")
 PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
-PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude")
+#: A player's ``callsign`` (his DCS slot's) and ``spawnedAt`` (the mission time of his birth in that aircraft) are
+#: public: the website shows the callsign wherever the aircraft shows, and keys its contact card by the pair « player
+#: + spawn » (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 16).  ``objectId``, the live table's key to SRS, never leaves.
+PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude", "callsign",
+                      "spawnedAt")
 PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "frequency", "tacan")
 #: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers), and its air
 #: stock (``air``, VMCT FEAT-CAMPAIGN-AIR-ECONOMY: what the airbases make, paying everything the AI flies). A side's
@@ -525,8 +531,9 @@ LIVE_PLAYER_KEYS = PUBLIC_PLAYER_KEYS + ("name", "heading", "speed")
 LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
 #: What a players' side pilot adds in the advanced live table (FEAT-CAMPAIGN-SITAC-CONTROLLER 13), what LotATC calls
 #: datalink data: ``fuel`` (a fraction of a full internal tank) and ``weapons`` (``{name, count, kind}`` each). Never
-#: for an enemy pilot: VMCT does not send them, and the cut drops them anyway.
-LIVE_OWN_PLAYER_KEYS = LIVE_PLAYER_KEYS + ("fuel", "weapons")
+#: for an enemy pilot: VMCT does not send them, and the cut drops them anyway.  And ``iff``, his transponder from SRS
+#: (FEAT-CAMPAIGN-SITAC-CONTROLLER 17, ``transponders.join``): the controller sees our pilots' codes only.
+LIVE_OWN_PLAYER_KEYS = LIVE_PLAYER_KEYS + ("fuel", "weapons", "iff")
 LIVE_WEAPON_KEYS = ("name", "count", "kind")
 
 
@@ -541,6 +548,10 @@ def _live_players(players: Any, own: str) -> list[dict[str, Any]]:
             item = {k: player[k] for k in LIVE_OWN_PLAYER_KEYS if k in player}
             if "weapons" in item:
                 item["weapons"] = _pick_all(item["weapons"], LIVE_WEAPON_KEYS)
+            if isinstance(item.get("iff"), dict):
+                item["iff"] = {k: item["iff"][k] for k in transponders.IFF_KEYS if k in item["iff"]}
+            else:
+                item.pop("iff", None)
         else:
             item = {k: player[k] for k in LIVE_PLAYER_KEYS if k in player}
         out.append(item)

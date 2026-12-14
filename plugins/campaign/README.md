@@ -78,7 +78,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | zone | `name`, `kind`, `lat`, `lon`, `mgrs`, `elevation` (the terrain at its centre, m), `owner`, `waypoint`, `awake`, `capture.side`, `capture_ends`, `rebuilt_at`, `rebuild_kind` (`depot` or `factory`), `assaults` of the players' side only (`[{side, from, at}]`), `weather` (airfields only: `qnh_hpa`, `qnh_inhg`, `qfe_hpa`, `qfe_inhg`, `temperature_c`, `wind_from_true`, `wind_from_mag`, `wind_kt`, `wind_mps`, `calm`, `runway`, `clouds.coverage`, `clouds.base_ft`) | `public` + `intel` (`level`: `informed` or `detected`, `seconds` left) and `composition` (`[{type, count}]`), written only for a zone the players' side knows | adds `garrison`, `structures`, `capture.seconds`, every side's `assaults`, `bans` (`[{kind, side, ends}]`), ... |
 | territory cell | `zone`, `owner`, `polygon` | same | whole |
 | convoy | `side`, `from`, `to`, `units` | `public` + `informed` and `route` (its axis), written only for a convoy the players' side knows | whole |
-| player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude` | same | whole |
+| player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude`, `callsign` (his DCS slot's), `spawnedAt` (the mission time of his birth in that aircraft: the website's contact card belongs to the pair « player + spawn ») | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
 | `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), `elevation` (a ground unit's terrain elevation, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
@@ -134,11 +134,24 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 
 | table | `advanced` |
 |---|---|
-| `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed`; the players' side ones also with `fuel` and `weapons` (`name`, `count`, `kind`), never an enemy one |
+| `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed`; the players' side ones also with `fuel`, `weapons` (`name`, `count`, `kind`) and `iff` (below), never an enemy one; never `objectId` |
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
 
 An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
+
+### The transponders from SRS
+
+A controller asks a pilot for a transponder code and an IDENT, and finds the contact on the map (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 17).
+Before the cut, the live route joins each player to his transponder as the [srsgateway plugin](../srsgateway/README.md#the-transponders) reads it from the VEAF SRS gateway:
+
+- by the aircraft's DCS object id: the mission's `objectId` against the gateway's `unit_id` (SRS's `unitId`);
+- else by the player's name among the SRS names of the aircraft's crew: exact, then with case and edge spaces ignored.
+
+A joined player gains `iff`: `{mode1, mode2, mode3, mode4, ident}`, the codes as text with their leading zeros (`"0400"`), `null` for a mode that is off, `ident` true while the pilot squawks IDENT (SRS ends it after 40 s at most).
+A transponder that is off is not listed, so its player has no `iff`.
+The `advanced` table keeps it for the players' side only; the `full` table for everyone.
+Without the srsgateway plugin, or when the gateway cannot answer, the live table goes on without `iff`.
 On the VEAF servers, the Caddyfile of `VEAF-Servers` must let `/serverapi/campaign/live` and `/serverapi/campaign/live/lease` through to the bot, like the other campaign routes.
 
 ## The save history

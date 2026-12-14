@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import actions, history, live, point, reader
+from . import actions, history, live, point, reader, transponders
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,8 @@ class CampaignService:
                  send_action: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
                  limiter: actions.RateLimiter | None = None, answer_seconds: float = actions.ANSWER_SECONDS,
                  ask_point: Callable[[str, float, float], Awaitable[dict[str, Any] | None]] | None = None,
-                 point_limiter: actions.RateLimiter | None = None):
+                 point_limiter: actions.RateLimiter | None = None,
+                 fetch_transponders: Callable[[str], Awaitable[list[Any] | None]] | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
@@ -68,6 +69,8 @@ class CampaignService:
         self._server_ops = server_ops
         #: hands a website action to the mission of an instance's server; False when it could not
         self._send_action = send_action
+        #: the lit transponders of an instance's SRS pilots (the srsgateway plugin); None when it cannot tell
+        self._fetch_transponders = fetch_transponders
         self.limiter = limiter or actions.RateLimiter()
         #: asks the hook environment of an instance's server what DCS gives for a point; None when it did not answer
         self._ask_point = ask_point
@@ -279,6 +282,11 @@ class CampaignService:
         master, ``advanced`` for the controller: the players' side is read from the campaign's save)."""
         found, info = self._find(key, server_name, campaign)
         tables = self.feed.view(info.name)
+        # the transponders from SRS, joined to their aircraft before the cut (FEAT-CAMPAIGN-SITAC-CONTROLLER 17)
+        if self._fetch_transponders is not None and tables.get("players"):
+            lit = await self._fetch_transponders(info.name)
+            if lit:
+                tables = {**tables, "players": transponders.join(tables["players"], lit)}
         if view != "full":
             read = await self.reader.read(found.state_path)
             tables = reader.live_view_of(tables, view, reader.player_side_of(read.block))
