@@ -248,10 +248,13 @@ def test_a_campaign_keeps_its_own_players_side(client, service):
 
 
 def test_the_mission_run_started_when_its_mission_loaded_without_os(client, service, wall):
+    # the run's start keys the website's contact cards, an integer there: whole seconds
+    wall.now = 1_765_000_000.7
     service.feed.on_mission_load("inst2")
     client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
     service.feed.on_players("inst2", {"players": [pilot("Zip", "blue")]})
-    assert get_live(client).json()["started"] == wall.now
+    started = get_live(client).json()["started"]
+    assert started == 1_765_000_000 and isinstance(started, int)
 
 
 def test_a_mission_loaded_forgets_the_last_one(client, service):

@@ -47,10 +47,10 @@ class _Feed:
     refresh_at: float | None = None
     captures: list[Any] = field(default_factory=list)
     #: the real time the mission run started, as the mission says (``started`` of ``campaignLivePlayers``)
-    started: float | None = None
+    started: int | None = None
     #: the real time the bot saw the mission load: the run's start when the mission cannot read the clock (``os``
     #: sanitized)
-    loaded_at: float | None = None
+    loaded_at: int | None = None
     #: whether the mission sent a feed since it loaded: a mission without VMCT's ``veafLive`` never does
     received: bool = False
     #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
@@ -92,7 +92,7 @@ class LiveFeed:
     def on_mission_load(self, instance: str) -> None:
         """A mission loaded on the instance's server: the last one's tables and lease are forgotten, and the load time
         stands for the run's start until the mission says otherwise."""
-        self._feeds[instance] = _Feed(loaded_at=self._wall())
+        self._feeds[instance] = _Feed(loaded_at=int(self._wall()))
 
     def on_players(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLivePlayers`` table arrived."""
@@ -101,7 +101,8 @@ class LiveFeed:
         feed.received = True
         started = data.get("started")
         if isinstance(started, (int, float)) and not isinstance(started, bool):
-            feed.started = float(started)
+            # whole seconds: the website keys its contact cards on it, an integer there
+            feed.started = int(started)
         side = data.get("side")
         feed.side = side if side in ("blue", "red") else None
         feed.players = players if isinstance(players, list) else []
