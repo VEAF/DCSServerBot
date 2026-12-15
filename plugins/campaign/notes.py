@@ -1,7 +1,8 @@
 """The controllers' tactical notes of a server, drawn on their side's F10 map (VMCT FEAT-SITAC-LIVE-FEEDBACK).
 
 The website writes them and hands the bot the whole set of a server and a theatre at each change (``kind`` ``notes`` of
-``/campaign/action``).  The bot keeps the set on disk, in the server's own ``Missions/Saves``, and hands it to the
+``/campaign/action``).  The bot keeps the set on disk, in the server's ``Missions/Saves``, under its instance's name
+(two servers may share that folder: private1 and private2 do), and hands it to the
 mission at once and each time a mission starts (``campaignMissionStarted``): the notes outlive a restart of the mission,
 of DCS and of the bot, whether the website's map is open or not.  The mission draws those of its own theatre only.
 """
@@ -67,23 +68,28 @@ def read_set(body: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     return theatre, [_note(n) for n in notes]
 
 
-def load(missions_dir: str) -> dict[str, list[dict[str, Any]]]:
-    """A server's notes by theatre; empty when there are none, or when the file cannot be read."""
+def _read(missions_dir: str) -> dict[str, Any]:
     try:
         data = json.loads(_path(missions_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
+    return data if isinstance(data, dict) else {}
 
 
-def save(missions_dir: str, theatre: str, notes: list[dict[str, Any]]) -> None:
-    """Replace a theatre's notes, those of the other theatres kept.
+def load(missions_dir: str, instance: str) -> dict[str, list[dict[str, Any]]]:
+    """An instance's notes by theatre; empty when there are none, or when the file cannot be read."""
+    own = _read(missions_dir).get(instance)
+    return {k: v for k, v in own.items() if isinstance(v, list)} if isinstance(own, dict) else {}
+
+
+def save(missions_dir: str, instance: str, theatre: str, notes: list[dict[str, Any]]) -> None:
+    """Replace an instance's notes on a theatre, those of the other theatres and instances kept.
 
     Raises:
         OSError: the file cannot be written.
     """
-    kept = load(missions_dir)
-    kept[theatre] = notes
+    own = {k: v for k, v in {**load(missions_dir, instance), theatre: notes}.items() if v}
+    kept = {**_read(missions_dir), instance: own}
     path = _path(missions_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(".part")

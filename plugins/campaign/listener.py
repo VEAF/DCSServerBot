@@ -12,9 +12,8 @@ class CampaignListener(EventListener["Campaign"]):
 
     @event(name="onMissionLoadEnd")
     async def onMissionLoadEnd(self, server: Server, _: dict) -> None:
-        # a new mission run: the last one's live tables and lease are forgotten (VMCT FEAT-SITAC-LIVE-ANY-MISSION)
         if server.instance:
-            self.plugin.service.feed.on_mission_load(server.instance.name)
+            self.plugin.service.mission_loaded(server.instance.name)
 
     @event(name="campaignLivePlayers")
     async def campaignLivePlayers(self, server: Server, data: dict) -> None:

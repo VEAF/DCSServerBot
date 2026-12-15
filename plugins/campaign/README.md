@@ -239,9 +239,10 @@ The mission logs every action with the user's name and role in `dcs.log`, and te
 `kind` is one of `attack`, `capture`, `resupply`, `defend`, `free`; a text is 200 characters at most, a set 100 notes.
 
 The set is the **whole** set of that server and that theatre: a note it lacks is erased.
-The bot keeps it in `<missions_dir>\Saves\veafSitacNotes.json`, by theatre, and hands it to the mission (`campaignNotes`, run by `veafLive.setNotes`), which draws each note on its side's F10 map.
+The bot keeps it in `<missions_dir>\Saves\veafSitacNotes.json`, by instance (two servers may share that folder) and by theatre, and hands it to the mission (`campaignNotes`, run by `veafLive.setNotes`), which draws each note on its side's F10 map.
 When a mission starts, it asks for its notes (`campaignMissionStarted`, with its theatre) and the bot hands them over again: **the notes outlive a restart** of the mission, of DCS and of the bot, and they are deleted on the website only.
-Answer: `{key: null, server, ok, drawn}`; `drawn` is false when no mission runs, the notes are then drawn when one starts.
+Answer: `{key: null, server, ok, drawn}`; `drawn` is the mission's own word, awaited 3 s: false when no mission runs, when its DCS or its VEAF scripts are older than the notes, when it runs on another map or plays a campaign.
+The notes are kept all the same, and handed to each mission that starts and asks.
 A set that cannot be written is 503 `notes_not_saved`, and nothing is drawn.
 
 ### `GET /campaign/point`

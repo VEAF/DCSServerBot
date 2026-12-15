@@ -73,7 +73,7 @@ function dcsbot.campaignNotes(json)
         table.insert(notes, '{' .. literal(note, NOTE_FIELDS) .. '}')
     end
     local script = 'if veafLive and veafLive.setNotes then veafLive.setNotes({'
-        .. literal(json, { "theatre", "first", "last" }) .. ', notes = {' .. table.concat(notes, ', ') .. '}}) end'
+        .. literal(json, { "id", "theatre", "first", "last" }) .. ', notes = {' .. table.concat(notes, ', ') .. '}}) end'
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 
@@ -84,6 +84,7 @@ end
 -- the server runs. A failing call answers its `error`, at once.
 function dcsbot.campaignPoint(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignPoint()')
+    announce()
     local msg = { command = 'campaignPoint' }
     local ok, err = base.pcall(function()
         local mission = Sim.getCurrentMission()

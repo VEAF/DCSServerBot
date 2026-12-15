@@ -118,7 +118,8 @@ def run_hook(command, request):
 
 @pytest.mark.parametrize("command, request_", [
     ("campaignRealtimeLease", {"seconds": 60}), ("campaignAction", {"id": "a", "kind": "marker"}),
-    ("campaignNotes", {"theatre": "Syria", "first": True, "last": True, "notes": []})])
+    ("campaignNotes", {"theatre": "Syria", "first": True, "last": True, "notes": []}),
+    ("campaignPoint", {"lat": 35, "lon": 36})])
 def test_the_hook_tells_its_version_with_each_command(command, request_):
     runtime = run_hook(command, request_)
     told = runtime.globals().bot[1]
@@ -152,9 +153,14 @@ def drawn(service):  # noqa: F811
     sent = []
 
     async def send_notes(instance, message):
+        # what the mission does: it answers the last message of a set that carries an id
+        request_id = message.pop("id", None)
         sent.append((instance, message))
+        if message["last"] and request_id and service.mission_draws is not None:
+            service.answers.answer({"id": request_id, "ok": service.mission_draws})
         return True
     service._send_notes = send_notes
+    service.mission_draws = True
     return sent
 
 
@@ -178,7 +184,31 @@ def test_the_notes_are_drawn_and_drawn_again_when_the_mission_starts(client, ser
 
 def test_the_notes_outlive_a_restart_of_the_bot(client, world, drawn):  # noqa: F811
     put(client, [NOTE])
-    assert notes.load(str(world.root / "inst2" / "Missions")) == {"Syria": [NOTE]}
+    assert notes.load(str(world.root / "inst2" / "Missions"), "inst2") == {"Syria": [NOTE]}
+
+
+@pytest.mark.parametrize("word", [False, None])
+def test_drawn_is_the_missions_own_word(client, service, drawn, monkeypatch, word):  # noqa: F811
+    monkeypatch.setattr(actions, "NOTES_SECONDS", 0.05)
+    service.mission_draws = word
+    r = put(client, [NOTE])
+    assert (r.status_code, r.json()["drawn"], len(drawn)) == (200, False, 1)
+    assert service.answers._waiting == {}
+
+
+def test_two_servers_sharing_a_folder_keep_their_own_notes(tmp_path):
+    folder = str(tmp_path)
+    notes.save(folder, "private1", "Syria", [NOTE])
+    notes.save(folder, "private2", "Syria", [{**NOTE, "id": "8"}])
+    notes.save(folder, "private2", "Kola", [NOTE])
+    notes.save(folder, "private2", "Syria", [])
+    assert (notes.load(folder, "private1"), notes.load(folder, "private2")) == ({"Syria": [NOTE]}, {"Kola": [NOTE]})
+
+
+def test_a_mission_load_forgets_the_hooks_version(service):  # noqa: F811
+    service.hook_told("inst2", {"version": 1})
+    service.mission_loaded("inst2")
+    assert service.hooks == {}
 
 
 def test_another_map_gets_its_own_notes(client, service, drawn):  # noqa: F811
@@ -209,7 +239,7 @@ def test_an_emptied_set_erases_the_marks(client, service, drawn):  # noqa: F811
                                     {"author": None}, {"id": 3}])
 def test_a_bad_note_is_422_and_nothing_is_kept(client, world, drawn, change):  # noqa: F811
     assert put(client, [{**NOTE, **change}]).status_code == 422
-    assert drawn == [] and notes.load(str(world.root / "inst2" / "Missions")) == {}
+    assert drawn == [] and notes.load(str(world.root / "inst2" / "Missions"), "inst2") == {}
 
 
 def test_a_pilot_writes_no_note(client, drawn):  # noqa: F811
@@ -232,7 +262,7 @@ def test_a_long_set_is_cut_in_messages_dcs_can_read():
 
 
 def test_the_hook_hands_the_notes_to_veaf_live():
-    runtime = run_hook("campaignNotes", {"theatre": "Syria", "first": True, "last": False,
+    runtime = run_hook("campaignNotes", {"id": "n1", "theatre": "Syria", "first": True, "last": False,
                                          "notes": [{**NOTE, "text": 'a "quoted" ]] text\n'}]})
     script = mission_script(runtime)
     mission = lupa.LuaRuntime()
@@ -240,5 +270,6 @@ def test_the_hook_hands_the_notes_to_veaf_live():
     mission.execute(script)
     got = mission.globals().got
     assert (got.theatre, got.first, got.last) == ("Syria", True, False)
+    assert got.id == "n1"
     assert (got.notes[1].text, got.notes[1].lat, got.notes[1].side) == ('a "quoted" ]] text\n', 35.5, "blue")
     assert run_in_mission(script, MISSION_WITH_LIVE.replace("veafLive = {", "veafLive = { setNotes = nil,")) == []

@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
@@ -81,6 +82,8 @@ class CampaignService:
         self._send_notes = send_notes
         #: by instance, the version of ``lua/commands.lua`` its DCS server runs, as it tells it (``campaignHook``)
         self.hooks: dict[str, int] = {}
+        #: by instance, one set of notes written and sent at a time: the mission puts a set's messages together in order
+        self._notes_locks: dict[str, asyncio.Lock] = {}
         self.limiter = limiter or actions.RateLimiter()
         #: asks the hook environment of an instance's server what DCS gives for a point; None when it did not answer
         self._ask_point = ask_point
@@ -411,6 +414,12 @@ class CampaignService:
                                     f"{info.server_name or info.name} must be restarted: its DCS runs an older version "
                                     "of the bot's campaign plugin")
 
+    def mission_loaded(self, instance: str) -> None:
+        """A new mission run: the last one's live tables and lease are forgotten, and the version its hook told, since
+        DCS may have been restarted with the file of an update."""
+        self.feed.on_mission_load(instance)
+        self.hooks.pop(instance, None)
+
     def hook_told(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignHook`` arrived: the version of ``lua/commands.lua`` the instance's DCS server runs."""
         version = data.get("version")
@@ -423,8 +432,9 @@ class CampaignService:
                         ) -> dict[str, Any]:
         """Keep a server's tactical notes for a theatre, and draw them in its mission (VMCT FEAT-SITAC-LIVE-FEEDBACK).
 
-        The set is whole: what it lacks is erased.  ``drawn`` says whether it was handed to a running mission; a server
-        that is down gets it when its mission starts.
+        The set is whole: what it lacks is erased.  ``drawn`` is the running mission's own word: false when the server
+        is down, its DCS or its mission older than the notes, on another map, or running a campaign (it draws none).
+        The notes are kept all the same, and handed to each mission that starts and asks.
 
         Raises:
             reader.CampaignError: 403 ``forbidden``, 422 ``bad_request``, 404 ``unknown_server``, 503
@@ -439,23 +449,38 @@ class CampaignService:
         except actions.ActionRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
         found, info = self._target(None, None, None, server)
+        request_id = uuid.uuid4().hex
+        answer = self.answers.expect(request_id)
+        drawn = False
         try:
-            if not info.missions_dir:
-                raise OSError("the instance has no missions folder")
-            notes.save(info.missions_dir, theatre, wanted)
+            async with self._notes_lock(info.name):
+                if not info.missions_dir:
+                    raise OSError("the instance has no missions folder")
+                notes.save(info.missions_dir, info.name, theatre, wanted)
+                sent = info.server_status in LEASE_STATUSES and await self._draw_notes(
+                    info.name, theatre, wanted, request_id)
+            if sent:
+                drawn = (await asyncio.wait_for(answer, actions.NOTES_SECONDS)).get("ok") is True
+        except asyncio.TimeoutError:
+            log.info("campaign: %s: the mission did not say it drew the notes", info.name)
         except OSError as error:
             log.warning("campaign: %s: cannot keep the tactical notes: %s", info.name, error)
             raise reader.CampaignError(503, "notes_not_saved", "the notes could not be kept on the server") from error
-        running = info.server_status in LEASE_STATUSES
-        drawn = running and await self._draw_notes(info.name, theatre, wanted)
+        finally:
+            self.answers.forget(request_id)
         log.info("campaign: %s: %s (%s) set %d notes on %s", info.name, user, role, len(wanted), theatre)
         return {**self._names(found, info), "ok": True, "drawn": drawn}
 
-    async def _draw_notes(self, instance: str, theatre: str, wanted: list[dict[str, Any]]) -> bool:
+    def _notes_lock(self, instance: str) -> asyncio.Lock:
+        return self._notes_locks.setdefault(instance, asyncio.Lock())
+
+    async def _draw_notes(self, instance: str, theatre: str, wanted: list[dict[str, Any]],
+                          request_id: str | None = None) -> bool:
+        """Send a set, under the instance's lock; the mission answers the one that carries an id."""
         if self._send_notes is None:
             return False
         for message in notes.messages(theatre, wanted):
-            if not await self._send_notes(instance, message):
+            if not await self._send_notes(instance, {**message, "id": request_id} if request_id else message):
                 return False
         return True
 
@@ -466,7 +491,8 @@ class CampaignService:
         info = next((i for i in self._instances() if i.name == instance), None)
         if not isinstance(theatre, str) or info is None or not info.missions_dir:
             return
-        await self._draw_notes(instance, theatre, notes.load(info.missions_dir).get(theatre, []))
+        async with self._notes_lock(instance):
+            await self._draw_notes(instance, theatre, notes.load(info.missions_dir, instance).get(theatre, []))
 
     # -- DCS's answer for a point ------------------------------------------------------------
 
