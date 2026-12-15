@@ -139,6 +139,33 @@ class CampaignService:
             })
         return out
 
+    def _find_server(self, server: str) -> InstanceInfo:
+        """The instance a server name names (the DCS server's name, or the instance's), for the live feed of any VMCT
+        mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION); an instance outside the configured ``instances`` is unknown.
+
+        Raises:
+            reader.CampaignError: 404 ``unknown_server``.
+        """
+        only, _, _ = self._settings()
+        for info in self._instances():
+            if (info.server_name == server or info.name == server) and info.server_name \
+                    and not (only and info.name not in only):
+                return info
+        raise reader.CampaignError(404, "unknown_server", "unknown server")
+
+    def _target(self, key: str | None, server_name: str | None, campaign: str | None, server: str | None
+                ) -> tuple[reader.Campaign | None, InstanceInfo]:
+        """A campaign and its instance (``_find``), or, given ``server`` alone, no campaign and the server's instance
+        (``_find_server``)."""
+        if server and not (key or server_name or campaign):
+            return None, self._find_server(server)
+        return self._find(key, server_name, campaign)
+
+    @staticmethod
+    def _names(found: reader.Campaign | None, info: InstanceInfo) -> dict[str, Any]:
+        """How an answer names what it was asked for: the campaign's key, or none and the server."""
+        return {"key": found.key} if found is not None else {"key": None, "server": info.server_name or info.name}
+
     def _find(self, key: str | None, server_name: str | None, campaign: str | None
               ) -> tuple[reader.Campaign, InstanceInfo]:
         if key:
@@ -270,35 +297,43 @@ class CampaignService:
 
     # -- the live feed ----------------------------------------------------------------------
 
-    async def open_lease(self, key: str | None, server_name: str | None, campaign: str | None, seconds: Any
-                         ) -> dict[str, Any]:
-        """Open or renew the live feed's lease of a campaign's mission (FEAT-CAMPAIGN-SITAC-REALTIME)."""
-        found, info = self._find(key, server_name, campaign)
+    async def open_lease(self, key: str | None, server_name: str | None, campaign: str | None, seconds: Any,
+                         server: str | None = None) -> dict[str, Any]:
+        """Open or renew the live feed's lease of a campaign's mission (FEAT-CAMPAIGN-SITAC-REALTIME), or of a
+        server's mission (``server``, VMCT FEAT-SITAC-LIVE-ANY-MISSION)."""
+        found, info = self._target(key, server_name, campaign, server)
         if info.server_status not in LEASE_STATUSES or self._send_lease is None:
             raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
         lease = live.lease_seconds(seconds)
         if not await self._send_lease(info.name, lease):
             raise reader.CampaignError(503, "lease_not_sent", "the lease could not be handed to the mission")
         self.feed.open_lease(info.name, lease)
-        return {"key": found.key, "lease_seconds": lease}
+        return {**self._names(found, info), "lease_seconds": lease}
 
-    async def live(self, key: str | None, server_name: str | None, campaign: str | None, view: str = "full"
-                   ) -> dict[str, Any]:
+    async def live(self, key: str | None, server_name: str | None, campaign: str | None, view: str = "full",
+                   server: str | None = None, side: str | None = None) -> dict[str, Any]:
         """The last live tables of a campaign's mission, while its lease runs, in ``view`` (``full`` for the game
-        master, ``advanced`` for the controller: the players' side is read from the campaign's save)."""
-        found, info = self._find(key, server_name, campaign)
+        master, ``advanced`` for the controller: the players' side is read from the campaign's save).
+
+        Given ``server`` alone, the tables of that server's mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION): the side whose
+        radars count (``detected``) and whose pilots' fuel and weapons the controller sees is the players' side when
+        the mission says one (a campaign's: the same cut as by its key, whatever ``side`` asks), else ``side``, blue
+        by default."""
+        found, info = self._target(key, server_name, campaign, server)
         tables = self.feed.view(info.name)
         # the transponders from SRS, joined to their aircraft before the cut (FEAT-CAMPAIGN-SITAC-CONTROLLER 17)
         if self._fetch_transponders is not None and tables.get("players"):
             lit = await self._fetch_transponders(info.name)
             if lit:
                 tables = {**tables, "players": transponders.join(tables["players"], lit)}
-        if view != "full":
-            read = await self.reader.read(found.state_path)
-            tables = reader.live_view_of(tables, view, reader.player_side_of(read.block))
+        if found is not None and view != "full":
+            own = reader.player_side_of((await self.reader.read(found.state_path)).block)
+        else:
+            own = self.feed.side(info.name) or side or reader.DEFAULT_PLAYER_SIDE
+        tables = reader.live_view_of(tables, view, own)
         # ``view`` says which cut this is, so a website can refuse a bot too old to know the parameter (it would
         # ignore it and serve ``full``)
-        return {"key": found.key, "view": view, **tables}
+        return {**self._names(found, info), "view": view, "side": own, **tables}
 
     # -- the website's actions --------------------------------------------------------------
 
@@ -313,8 +348,8 @@ class CampaignService:
             log.warning("campaign: cannot read the level of Discord id %s, base level taken: %r", discord_id, error)
             return None
 
-    async def run_action(self, key: str, user: str, role: str, body: dict[str, Any], discord_id: int | None = None
-                         ) -> dict[str, Any]:
+    async def run_action(self, key: str | None, user: str, role: str, body: dict[str, Any],
+                         discord_id: int | None = None, server: str | None = None) -> dict[str, Any]:
         """Run a website user's action in a campaign's mission and return its answer (FEAT-CAMPAIGN-SITAC-GAME-MASTER).
 
         The role and the user's Discord id give the level (``actions.level_of``: the game master 90, a pilot the level
@@ -332,7 +367,7 @@ class CampaignService:
             request = actions.build_request(user, role, body, discord_level)
         except actions.ActionRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
-        found, info = self._find(key, None, None)
+        found, info = self._target(key, None, None, server)
         if info.server_status not in LEASE_STATUSES or self._send_action is None:
             raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
         per_minute = int(((self._config() or {}).get("actions") or {}).get("per_minute", actions.DEFAULT_PER_MINUTE))
@@ -347,14 +382,16 @@ class CampaignService:
             raise reader.CampaignError(504, "no_answer", "the mission did not answer") from error
         finally:
             self.answers.forget(request["id"])
-        log.info("campaign: %s: %s (%s, level %s) ran a %s action: %s", found.key, user, role, request["level"],
-                 request["kind"], "done" if data.get("ok") else f"refused, {data.get('reason')}")
-        return {"key": found.key, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
+        names = self._names(found, info)
+        log.info("campaign: %s: %s (%s, level %s) ran a %s action: %s", names.get("server") or names["key"], user, role,
+                 request["level"], request["kind"], "done" if data.get("ok") else f"refused, {data.get('reason')}")
+        return {**names, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
                 "message": data.get("message")}
 
     # -- DCS's answer for a point ------------------------------------------------------------
 
-    async def point(self, key: str, user: str, role: str, lat: float, lon: float) -> dict[str, Any]:
+    async def point(self, key: str | None, user: str, role: str, lat: float, lon: float, server: str | None = None
+                    ) -> dict[str, Any]:
         """DCS's terrain elevation, MGRS and lat/lon of a point, from the server running a campaign
         (FEAT-CAMPAIGN-SITAC-ELEVATION 02): the website's markpoints and clicks on an empty point.
 
@@ -371,18 +408,19 @@ class CampaignService:
             point.check_lat_lon(lat, lon)
         except point.PointRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
-        found, info = self._find(key, None, None)
+        found, info = self._target(key, None, None, server)
         if info.server_status not in LEASE_STATUSES or self._ask_point is None:
             raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
         per_minute = int(((self._config() or {}).get("point") or {}).get("per_minute", point.DEFAULT_PER_MINUTE))
         if not self.point_limiter.allow(user, per_minute):
             raise reader.CampaignError(429, "rate_limited", f"{per_minute} points a minute at most")
         try:
-            theatre = (await self.reader.read(found.state_path)).block.get("theatre")
+            # a server's mission has no save: its own map is the one
+            theatre = (await self.reader.read(found.state_path)).block.get("theatre") if found is not None else None
         except reader.CampaignError:
             theatre = None  # a save that cannot be read now: the server's own map is taken as the campaign's
         try:
-            return {"key": found.key, **point.answer_of(await self._ask_point(info.name, lat, lon),
+            return {**self._names(found, info), **point.answer_of(await self._ask_point(info.name, lat, lon),
                                                         theatre if isinstance(theatre, str) else None)}
         except point.PointRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
@@ -401,6 +439,8 @@ class CampaignService:
 
 #: The views the live routes serve: the game master's and the controller's; never the public one.
 LIVE_VIEWS = "^(advanced|full)$"
+#: The sides a server's live table is cut for (VMCT FEAT-SITAC-LIVE-ANY-MISSION).
+LIVE_SIDES = "^(blue|red)$"
 
 
 def _error(error: reader.CampaignError) -> JSONResponse:
@@ -438,22 +478,25 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
     async def lease_route(request: Request, key: str | None = Query(default=None),
                           server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
                           seconds: int = Query(default=live.DEFAULT_LEASE_SECONDS, ge=1, le=live.MAX_LEASE_SECONDS),
-                          view: str = Query(default="full", pattern=LIVE_VIEWS)):
+                          view: str = Query(default="full", pattern=LIVE_VIEWS),
+                          server: str | None = Query(default=None, max_length=200)):
         # ``view`` changes nothing to the lease (one per mission, whoever asks): only ``public`` is refused, a 422
         if (refusal := refused(request)) is not None:
             return refusal
         try:
-            return await service.open_lease(key, server_name, campaign, seconds)
+            return await service.open_lease(key, server_name, campaign, seconds, server)
         except reader.CampaignError as error:
             return _error(error)
 
     async def live_route(request: Request, key: str | None = Query(default=None),
                          server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
-                         view: str = Query(default="full", pattern=LIVE_VIEWS)):
+                         view: str = Query(default="full", pattern=LIVE_VIEWS),
+                         server: str | None = Query(default=None, max_length=200),
+                         side: str | None = Query(default=None, pattern=LIVE_SIDES)):
         if (refusal := refused(request)) is not None:
             return refusal
         try:
-            return await service.live(key, server_name, campaign, view)
+            return await service.live(key, server_name, campaign, view, server, side)
         except reader.CampaignError as error:
             return _error(error)
 
@@ -469,7 +512,9 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
         except reader.CampaignError as error:
             return _error(error)
 
-    async def action_route(request: Request, key: str = Query(...), user: str = Query(..., min_length=1, max_length=100),
+    async def action_route(request: Request, key: str | None = Query(default=None),
+                           server: str | None = Query(default=None, max_length=200),
+                           user: str = Query(..., min_length=1, max_length=100),
                            role: str = Query(..., max_length=40),
                            discord_id: str | None = Query(default=None, pattern=r"^\d{1,20}$")):
         # an action changes the mission: never with no credential, whatever restapi.yaml says
@@ -481,18 +526,24 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
             body = None
         if not isinstance(body, dict):
             return JSONResponse({"reason": "bad_request", "detail": "a JSON object is expected"}, status_code=422)
+        if not key and not server:
+            return JSONResponse({"reason": "missing_parameter", "detail": "give key or server"}, status_code=422)
         try:
-            return await service.run_action(key, user, role, body, int(discord_id) if discord_id else None)
+            return await service.run_action(key, user, role, body, int(discord_id) if discord_id else None, server)
         except reader.CampaignError as error:
             return _error(error)
 
-    async def point_route(request: Request, key: str = Query(...), user: str = Query(..., min_length=1, max_length=100),
+    async def point_route(request: Request, key: str | None = Query(default=None),
+                          server: str | None = Query(default=None, max_length=200),
+                          user: str = Query(..., min_length=1, max_length=100),
                           role: str = Query(..., max_length=40), lat: float = Query(...), lon: float = Query(...)):
         # never with no credential, whatever restapi.yaml says: it reaches into a running server
         if getattr(request.state, "auth_scheme", None) == "none":
             return JSONResponse({"reason": "forbidden", "detail": "a point needs a credential"}, status_code=403)
+        if not key and not server:
+            return JSONResponse({"reason": "missing_parameter", "detail": "give key or server"}, status_code=422)
         try:
-            return await service.point(key, user, role, lat, lon)
+            return await service.point(key, user, role, lat, lon, server)
         except reader.CampaignError as error:
             return _error(error)
 

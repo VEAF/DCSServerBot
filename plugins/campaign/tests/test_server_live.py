@@ -1,0 +1,313 @@
+"""Tests of the live feed of any VMCT mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION): the lease, the live table, the
+website's actions and DCS's point, asked by the server rather than by a campaign.
+
+The mission's side is VEAF-Mission-Creation-Tools' ``veafLive``: outside a campaign it sends both sides' units, each
+with ``detected = {blue, red}``, and every player's fuel and weapons; the bot cuts them for the side asked.
+"""
+import asyncio
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+pytest.importorskip("lupa")
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from plugins.campaign import actions, live, reader  # noqa: E402
+from plugins.campaign.service import CampaignService, InstanceInfo, make_router  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "Saves"
+GOOD = "Bouclier de l_Oronte"
+KEY = "test-key"
+HEAD = {"X-API-Key": KEY}
+SERVER = "VEAF Open Training"
+
+
+class Clock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+class FakeVerifier:
+    def __init__(self):
+        self.scheme = "api_key"
+
+    def legacy_dependency(self, *, path):
+        async def auth(request: Request):
+            if self.scheme == "none":
+                request.state.auth_scheme = "none"
+                return
+            if request.headers.get("X-API-Key") != KEY:
+                raise HTTPException(status_code=403, detail="Forbidden")
+            request.state.auth_scheme = self.scheme
+        return auth
+
+
+class World:
+    """A campaign's instance (inst1) and an Open Training's (inst2, no campaign on disk)."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.status = "Running"
+        self.config: dict = {"actions": {"per_minute": 5}, "point": {"per_minute": 5}}
+        self.leases: list[tuple[str, int]] = []
+        self.sent: list[tuple[str, dict]] = []
+        self.asked: list[tuple[str, float, float]] = []
+        self.service: CampaignService | None = None
+        shutil.copytree(FIXTURES, root / "inst1" / "Missions" / "Saves", copy_function=shutil.copy)
+        (root / "inst2" / "Missions").mkdir(parents=True)
+
+    def instances(self):
+        return [
+            InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", "Running"),
+            InstanceInfo("inst2", str(self.root / "inst2" / "Missions"), SERVER, self.status, private=True),
+        ]
+
+    async def send_lease(self, instance, seconds):
+        self.leases.append((instance, seconds))
+        return True
+
+    async def send_action(self, instance, request):
+        self.sent.append((instance, request))
+        asyncio.get_running_loop().call_soon(
+            self.service.answers.answer, {"command": "campaignActionResult", "id": request["id"], "ok": True})
+        return True
+
+    async def ask_point(self, instance, lat, lon):
+        self.asked.append((instance, lat, lon))
+        return {"theatre": "Caucasus", "inside": True, "elevation": 12.4, "mgrs": "37T GG 12345 67890",
+                "lat": lat, "lon": lon}
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def wall():
+    return Clock(1_765_000_000.0)
+
+
+@pytest.fixture
+def service(world, clock, wall):
+    service = CampaignService(world.instances, lambda: world.config, world.send_lease, live.LiveFeed(clock, wall),
+                              send_action=world.send_action, limiter=actions.RateLimiter(Clock()),
+                              answer_seconds=0.5, ask_point=world.ask_point, point_limiter=actions.RateLimiter(Clock()))
+    world.service = service
+    return service
+
+
+@pytest.fixture
+def verifier():
+    return FakeVerifier()
+
+
+@pytest.fixture
+def client(service, verifier):
+    app = FastAPI()
+    app.include_router(make_router(service, verifier, "/serverapi"))
+    return TestClient(app)
+
+
+def pilot(name, side, **extra):
+    return {"name": f"{name}-unit", "playerName": name, "coalition": side, "unitType": "F-16C_50", "latitude": 42.0,
+            "longitude": 41.0, "altitude": 3000, "heading": 90, "speed": 200, "fuel": 0.5,
+            "weapons": [{"name": "AIM-120C", "count": 4, "kind": "missile"}], **extra}
+
+
+def ground(name, side, blue, red):
+    return {"name": name, "side": side, "kind": "ground", "type": "T-72B", "role": "armor", "group": "G", "lat": 42,
+            "lon": 41, "mgrs": "37T GG 1 2", "detected": {"blue": blue, "red": red}}
+
+
+def feed_ot(service):
+    service.feed.on_players("inst2", {"players": [pilot("Zip", "blue"), pilot("Bob", "red")],
+                                      "aircraft": [dict(ground("Bandit-1", "red", True, True), kind="aircraft")],
+                                      "weapons": [{"name": "AIM-120C"}], "started": 1_764_999_000})
+    service.feed.on_units("inst2", {"pass": 1, "first": 1, "last": True, "units": [
+        ground("Blue-1", "blue", True, False), ground("Red-seen", "red", True, True),
+        ground("Red-hidden", "red", False, True)]})
+
+
+def get_live(client, **params):
+    return client.get("/serverapi/campaign/live", params={"server": SERVER, **params}, headers=HEAD)
+
+
+# ------------------------------------------------------------------------------ the lease
+
+
+@pytest.mark.parametrize("server", [SERVER, "inst2"])
+def test_a_lease_is_asked_by_the_server_or_its_instance(client, world, server):
+    r = client.post("/serverapi/campaign/live/lease", params={"server": server, "seconds": 45}, headers=HEAD)
+    assert r.status_code == 200
+    assert r.json() == {"key": None, "server": SERVER, "lease_seconds": 45}
+    assert world.leases == [("inst2", 45)]
+
+
+def test_an_unknown_server_is_404(client, world):
+    r = client.post("/serverapi/campaign/live/lease", params={"server": "Nope"}, headers=HEAD)
+    assert r.status_code == 404 and r.json()["reason"] == "unknown_server"
+    assert world.leases == []
+
+
+def test_no_lease_while_the_server_is_down(client, world):
+    world.status = "Shutdown"
+    r = client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    assert r.status_code == 409 and r.json()["reason"] == "server_not_running"
+
+
+def test_a_server_outside_the_configured_instances_is_unknown(client, world):
+    world.config["instances"] = ["inst1"]
+    assert get_live(client).status_code == 404
+
+
+def test_no_credential_no_live_table(client, verifier):
+    verifier.scheme = "none"
+    assert get_live(client).status_code == 403
+
+
+# ------------------------------------------------------------------------------ the live table
+
+
+def test_the_full_table_holds_every_unit_detected_as_the_side_asked_sees_it(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    body = get_live(client, side="red").json()
+    assert body["server"] == SERVER and body["key"] is None and body["view"] == "full" and body["side"] == "red"
+    assert {u["name"]: u["detected"] for u in body["units"]} == {"Blue-1": False, "Red-seen": True, "Red-hidden": True}
+    assert [w["name"] for w in body["weapons"]] == ["AIM-120C"]
+    assert body["started"] == 1_764_999_000
+
+
+def test_the_advanced_table_is_cut_for_the_side_asked(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    body = get_live(client, view="advanced", side="red").json()
+    assert sorted(u["name"] for u in body["units"]) == ["Red-hidden", "Red-seen"]
+    assert all(u["detected"] is True for u in body["units"])
+    assert [a["name"] for a in body["aircraft"]] == ["Bandit-1"]
+    assert body["weapons"] == []
+    by_name = {p["playerName"]: p for p in body["players"]}
+    assert "fuel" in by_name["Bob"] and "fuel" not in by_name["Zip"]
+
+
+def test_the_side_defaults_to_blue(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    body = get_live(client, view="advanced").json()
+    assert body["side"] == "blue"
+    assert sorted(u["name"] for u in body["units"]) == ["Blue-1", "Red-seen"]
+
+
+def test_a_campaign_asked_by_server_is_cut_for_its_players_side(client, service):
+    # GIVEN a campaign's mission, whose players fly red: it says so, and its ``detected`` is red's
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"players": [pilot("Zip", "blue"), pilot("Bob", "red")], "side": "red"})
+    service.feed.on_units("inst2", {"pass": 1, "first": 1, "last": True, "units": [
+        dict(ground("Blue-seen", "blue", 0, 0), detected=True), dict(ground("Blue-hidden", "blue", 0, 0), detected=False),
+        dict(ground("Red-1", "red", 0, 0), detected=False)]})
+
+    # WHEN the website asks by server, for the blue side
+    body = get_live(client, view="advanced", side="blue").json()
+
+    # THEN the cut is red's, as by the campaign's key: no hidden enemy, no blue pilot's fuel
+    assert body["side"] == "red"
+    assert sorted(u["name"] for u in body["units"]) == ["Blue-seen", "Red-1"]
+    assert "fuel" not in {p["playerName"]: p for p in body["players"]}["Zip"]
+
+
+def test_a_bad_side_is_422(client):
+    assert get_live(client, side="green").status_code == 422
+
+
+def test_a_campaign_keeps_its_own_players_side(client, service):
+    # a campaign's mission sends ``detected`` as a boolean, for the players' side read from its save
+    client.post("/serverapi/campaign/live/lease", params={"key": f"inst1@{GOOD}"}, headers=HEAD)
+    service.feed.on_units("inst1", {"pass": 1, "first": 1, "last": True,
+                                    "units": [dict(ground("Red-1", "red", 0, 0), detected=True)]})
+    body = client.get("/serverapi/campaign/live", params={"key": f"inst1@{GOOD}", "view": "advanced", "side": "red"},
+                      headers=HEAD).json()
+    assert body["key"] == f"inst1@{GOOD}" and [u["detected"] for u in body["units"]] == [True]
+
+
+def test_the_mission_run_started_when_its_mission_loaded_without_os(client, service, wall):
+    # the run's start keys the website's contact cards, an integer there: whole seconds
+    wall.now = 1_765_000_000.7
+    service.feed.on_mission_load("inst2")
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"players": [pilot("Zip", "blue")]})
+    started = get_live(client).json()["started"]
+    assert started == 1_765_000_000 and isinstance(started, int)
+
+
+def test_a_mission_loaded_forgets_the_last_one(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    service.feed.on_mission_load("inst2")
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    body = get_live(client).json()
+    assert body["players"] == [] and body["units"] == [] and body["received"] is False
+
+
+def test_the_table_says_whether_the_mission_sends_a_feed(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    assert get_live(client).json()["received"] is False
+    service.feed.on_players("inst2", {"players": []})
+    assert get_live(client).json()["received"] is True
+
+
+def test_the_known_entries_read_a_detected_by_side():
+    units = [ground("A", "red", True, False), ground("B", "red", False, True), {"side": "red", "detected": True}]
+    assert [u.get("name") for u in reader._known(units, "blue")] == ["A", None]
+
+
+# ------------------------------------------------------------------------------ the actions and the point
+
+
+def test_an_action_is_asked_by_the_server_for_a_side(client, world):
+    r = client.post("/serverapi/campaign/action", params={"server": SERVER, "user": "Zip", "role": "game_master"},
+                    json={"kind": "marker", "lat": 42, "lon": 41, "text": "_spawn group, name sa6", "side": "red"},
+                    headers=HEAD)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key"] is None and body["server"] == SERVER and body["ok"] is True
+    instance, request = world.sent[0]
+    assert instance == "inst2" and request["side"] == "red" and request["level"] == 90
+
+
+def test_a_bad_side_of_an_action_is_422(client, world):
+    r = client.post("/serverapi/campaign/action", params={"server": SERVER, "user": "Zip", "role": "game_master"},
+                    json={"kind": "marker", "lat": 42, "lon": 41, "text": "_mark", "side": "green"}, headers=HEAD)
+    assert r.status_code == 422 and world.sent == []
+
+
+def test_an_action_needs_a_campaign_or_a_server(client):
+    r = client.post("/serverapi/campaign/action", params={"user": "Zip", "role": "game_master"},
+                    json={"kind": "marker", "lat": 42, "lon": 41, "text": "_mark"}, headers=HEAD)
+    assert r.status_code == 422
+
+
+def test_a_point_is_asked_by_the_server_on_its_own_map(client, world):
+    r = client.get("/serverapi/campaign/point", headers=HEAD,
+                   params={"server": SERVER, "user": "Zip", "role": "pilot", "lat": 42.0, "lon": 41.0})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key"] is None and body["server"] == SERVER and body["mgrs"] == "37T GG 12345 67890"
+    assert world.asked == [("inst2", 42.0, 41.0)]

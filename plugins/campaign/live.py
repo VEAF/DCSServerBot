@@ -1,12 +1,12 @@
 """The live feed of a running campaign, in memory: what the mission sends while a lease is open (asked for by a
 game master or a controller).
 
-The mission (VEAF scripts, ``veafCampaign``) sends nothing until the bot opens a lease (``campaignRealtimeLease``,
-forwarded to ``veafCampaign.realtimeLease(seconds)``).  While the lease runs it sends, through
+The mission (VEAF scripts, ``veafLive``: any VMCT mission, a campaign or not, VMCT FEAT-SITAC-LIVE-ANY-MISSION)
+sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded to ``veafLive.lease(seconds)``).  While the lease runs it sends, through
 ``dcsbot.sendBotTable``:
 
-- ``campaignLivePlayers``: ``{time, players, aircraft, weapons}``, the players' aircraft, the enemy AI aircraft in
-  flight and the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS), every second by
+- ``campaignLivePlayers``: ``{time, players, aircraft, weapons}``, the players' aircraft, the AI aircraft in
+  flight (the enemy's in a campaign, both sides' in any other mission) and the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS), every second by
   default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
   pass is complete when its ``last`` batch arrives, and only complete passes are served;
@@ -31,7 +31,8 @@ class _Feed:
     lease_seconds: float = DEFAULT_LEASE_SECONDS
     players: list[Any] = field(default_factory=list)
     players_at: float | None = None
-    #: the enemy AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``)
+    #: the AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``): a campaign's enemy
+    #: ones, or both sides' outside a campaign
     aircraft: list[Any] = field(default_factory=list)
     #: the missiles, bombs and rocket salvos in flight, sent with the players (``weapons`` of ``campaignLivePlayers``):
     #: the game master's only, ``reader.live_view_of`` drops them from any other view
@@ -45,6 +46,16 @@ class _Feed:
     refresh_seq: int = 0
     refresh_at: float | None = None
     captures: list[Any] = field(default_factory=list)
+    #: the real time the mission run started, as the mission says (``started`` of ``campaignLivePlayers``)
+    started: int | None = None
+    #: the real time the bot saw the mission load: the run's start when the mission cannot read the clock (``os``
+    #: sanitized)
+    loaded_at: int | None = None
+    #: whether the mission sent a feed since it loaded: a mission without VMCT's ``veafLive`` never does
+    received: bool = False
+    #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
+    #: both sides play
+    side: str | None = None
 
 
 def lease_seconds(value: Any) -> int:
@@ -58,10 +69,12 @@ def lease_seconds(value: Any) -> int:
 
 
 class LiveFeed:
-    """The last live tables of each instance, and its lease.  ``clock`` is ``time.monotonic`` but in tests."""
+    """The last live tables of each instance, and its lease.  ``clock`` is ``time.monotonic`` and ``wall`` is
+    ``time.time`` but in tests."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time):
         self._clock = clock
+        self._wall = wall
         self._feeds: dict[str, _Feed] = {}
 
     def _feed(self, instance: str) -> _Feed:
@@ -76,10 +89,22 @@ class LiveFeed:
         feed.lease_until = self._clock() + seconds
         feed.lease_seconds = seconds
 
+    def on_mission_load(self, instance: str) -> None:
+        """A mission loaded on the instance's server: the last one's tables and lease are forgotten, and the load time
+        stands for the run's start until the mission says otherwise."""
+        self._feeds[instance] = _Feed(loaded_at=int(self._wall()))
+
     def on_players(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLivePlayers`` table arrived."""
         players = data.get("players")
         feed = self._feed(instance)
+        feed.received = True
+        started = data.get("started")
+        if isinstance(started, (int, float)) and not isinstance(started, bool):
+            # whole seconds: the website keys its contact cards on it, an integer there
+            feed.started = int(started)
+        side = data.get("side")
+        feed.side = side if side in ("blue", "red") else None
         feed.players = players if isinstance(players, list) else []
         aircraft = data.get("aircraft")
         feed.aircraft = aircraft if isinstance(aircraft, list) else []
@@ -92,6 +117,7 @@ class LiveFeed:
         A batch of another pass, or the first batch of a pass (a mission started again counts from 1), starts a new
         one."""
         feed = self._feed(instance)
+        feed.received = True
         number = data.get("pass")
         units = data.get("units")
         if number != feed.pending_pass or data.get("first") == 1:
@@ -110,10 +136,16 @@ class LiveFeed:
         feed.refresh_at = self._clock()
         feed.captures = captures if isinstance(captures, list) else []
 
+    def side(self, instance: str) -> str | None:
+        """The players' side the mission says (a campaign's), None when both sides play or nothing arrived."""
+        feed = self._feeds.get(instance)
+        return feed.side if feed else None
+
     def view(self, instance: str) -> dict[str, Any]:
         """What the live route serves: the lease left, the last players and the last complete pass of units, each
         with its age; empty lists when no lease runs, or for a table older than the lease.  ``refresh`` counts the
-        captures pushed since the bot started, so the website reads the sitac again when it moves."""
+        captures pushed since the mission loaded, so the website reads the sitac again when it moves (a new mission
+        counts from 0 again: a client compares with ``!=``, never ``>``)."""
         feed = self._feeds.get(instance) or _Feed()
         now = self._clock()
         leased = self._leased(feed, now)
@@ -135,4 +167,6 @@ class LiveFeed:
             "units_age_seconds": age(feed.units_at) if units_fresh else None,
             "units_pass": feed.units_pass if units_fresh else None,
             "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
+            "started": feed.started if feed.started is not None else feed.loaded_at,
+            "received": feed.received,
         }

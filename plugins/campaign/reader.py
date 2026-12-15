@@ -444,12 +444,29 @@ def _pick_with_path(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return out
 
 
-def _known(entries: Any, own: str) -> list[dict[str, Any]]:
-    """The entries an advanced pilot knows: the players' side ones, and the others that are detected.
+def detected_by(entry: dict[str, Any], own: str) -> bool:
+    """Whether ``own``'s radars see an entry: its ``detected`` tag, a boolean in a campaign (the players' side's),
+    ``{blue, red}`` in any other mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION: both sides are played). No tag reads as
+    not detected (the safe reading)."""
+    detected = entry.get("detected")
+    if isinstance(detected, dict):
+        detected = detected.get(own)
+    return detected is True
 
-    An entry of another side with no ``detected`` tag is treated as not detected (the safe reading).
-    """
-    return [u for u in entries if isinstance(u, dict) and (u.get("side") == own or u.get("detected") is True)] \
+
+def with_detected_for(entries: Any, own: str) -> Any:
+    """The entries with a ``detected`` of ``{blue, red}`` turned into ``own``'s boolean (``detected_by``); the others
+    as they are."""
+    if not isinstance(entries, list):
+        return entries
+    return [{**u, "detected": detected_by(u, own)} if isinstance(u, dict) and isinstance(u.get("detected"), dict)
+            else u for u in entries]
+
+
+def _known(entries: Any, own: str) -> list[dict[str, Any]]:
+    """The entries an advanced pilot knows: the players' side ones, and the others that are detected
+    (``detected_by``)."""
+    return [u for u in entries if isinstance(u, dict) and (u.get("side") == own or detected_by(u, own))] \
         if isinstance(entries, list) else []
 
 
@@ -565,7 +582,9 @@ def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     the players of both sides, as the public and advanced views of the save do (the players' side ones with their fuel
     and weapons, ``_live_players``), and the aircraft and ground units an
     advanced pilot knows (``_known``, ``own`` the players' side), whitelisted; never the weapons in flight, the game
-    master's only (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS).  Any other view is refused upstream, never served."""
+    master's only (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
+    tables = {**tables, "aircraft": with_detected_for(tables.get("aircraft"), own),
+              "units": with_detected_for(tables.get("units"), own)}
     if view == "full":
         return tables
     return {**tables,

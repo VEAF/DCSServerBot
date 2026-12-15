@@ -4,23 +4,27 @@ local Terrain = base.require('terrain')
 local Sim   = base.Sim
 local dcsbot= base.dcsbot
 
--- Open or renew the live feed of a persistent campaign (VEAF scripts): the mission sends the players' aircraft
--- and the ground units to the bot until the lease runs out. A mission without the function ignores it.
+-- Open or renew the live feed of a VMCT mission, a campaign or not (VEAF scripts' veafLive; veafCampaign before VMCT
+-- FEAT-SITAC-LIVE-ANY-MISSION): the mission sends the players' aircraft and the ground units to the bot until the lease
+-- runs out. A mission without the function ignores it.
 function dcsbot.campaignRealtimeLease(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignRealtimeLease()')
     local seconds = math.floor(tonumber(json.seconds) or 60)
     local script = string.format(
-        'if veafCampaign and veafCampaign.realtimeLease then veafCampaign.realtimeLease(%d) end', seconds)
+        'if veafLive and veafLive.lease then veafLive.lease(%d) '
+        .. 'elseif veafCampaign and veafCampaign.realtimeLease then veafCampaign.realtimeLease(%d) end',
+        seconds, seconds)
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 
 -- The fields of a website action (plugins/campaign/actions.py) handed to the mission, in a Lua table literal.
 local ACTION_FIELDS = { "id", "user", "role", "level", "kind", "lat", "lon", "text", "action", "item", "target",
-                        "upgrade", "zone", "from", "to" }
+                        "upgrade", "zone", "from", "to", "side" }
 
--- Run a website user's action in a persistent campaign (VEAF scripts): a VEAF marker command at a map point, or an
--- action of the players' campaign menu. The mission answers with campaignActionResult; a mission without the function
--- ignores it, and the bot answers no_answer.
+-- Run a website user's action in a VMCT mission (VEAF scripts' veafLive, which hands a campaign's to
+-- veafCampaignEconomy; veafCampaignEconomy alone before VMCT FEAT-SITAC-LIVE-ANY-MISSION): a VEAF marker command at a
+-- map point, or an action of the players' campaign menu. The mission answers with campaignActionResult; a mission
+-- without the function ignores it, and the bot answers no_answer.
 function dcsbot.campaignAction(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignAction()')
     local parts = {}
@@ -32,8 +36,10 @@ function dcsbot.campaignAction(json)
             table.insert(parts, string.format('[%q] = %s', field, utils.basicSerialize(value)))
         end
     end
-    local script = 'if veafCampaignEconomy and veafCampaignEconomy.websiteAction then '
-        .. 'veafCampaignEconomy.websiteAction({' .. table.concat(parts, ', ') .. '}) end'
+    local request = '{' .. table.concat(parts, ', ') .. '}'
+    local script = 'if veafLive and veafLive.websiteAction then veafLive.websiteAction(' .. request .. ') '
+        .. 'elseif veafCampaignEconomy and veafCampaignEconomy.websiteAction then '
+        .. 'veafCampaignEconomy.websiteAction(' .. request .. ') end'
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 
