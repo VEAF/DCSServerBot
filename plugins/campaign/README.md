@@ -114,6 +114,8 @@ Any VMCT mission sends the feed, a campaign or not (an Open Training, an operati
    - Outside a campaign, the units are both sides' ground units and ships of the activated groups, each with `detected = {blue, red}` (whether that side's radars see it, its own side always true), and every pilot carries his `fuel` and `weapons`; the bot cuts them for the side asked (below).
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
+   - `campaignLiveAirfields` `{time, airfields}`: each airfield of the map, `{id, name, side}` (`id` DCS's airdrome id, `side` `blue`, `red` or `neutral`), when a lease opens or is renewed and when an airfield changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK).
+
 At each capture, the mission pushes `campaignRefresh` `{time, captures}` once the save that holds it is written, lease or not.
 The plugin reads the instance's campaigns at once, so the next `/campaign/sitac` finds the new state parsed, and counts the push in the live route's `refresh`.
 
@@ -133,9 +135,10 @@ Answer: `{key, lease_seconds}`, or `{key: null, server, lease_seconds}`.
 
 ### `GET /campaign/live`
 Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save, or said by its mission when it is asked by server; any other value is a 422).
-Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
+Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, airfields, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
 `started` is the real time the mission run started, as the mission says, else when the bot saw it load; the website keys its contact cards on it.
 `received` says whether the mission sent a feed since it loaded: a mission without VMCT's `veafLive` never does.
+`airfields` is `null` until the mission sends them, and with no lease: a mission built before VMCT FEAT-SITAC-LIVE-FEEDBACK never does.
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
 `refresh.seq` counts the capture pushes since the mission loaded (a new mission counts from 0 again): when it moves, the website reads `/campaign/sitac` again.
@@ -150,7 +153,12 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 | `players` | both sides, as in the public and advanced views of the save, with the public player keys plus `name`, `heading`, `speed`; the players' side ones also with `fuel`, `weapons` (`name`, `count`, `kind`) and `iff` (below), never an enemy one; never `objectId` |
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
+| `airfields` | those the side holds (VMCT FEAT-SITAC-ATC-OWN-SIDE) |
 | `weapons` | always empty: the weapons in flight are the game master's only (David, 2026-12-10), a shot shown to a pilot would give away what he cannot see |
+
+**No enemy name leaves the `advanced` view**, of the live tables or of the save (VMCT FEAT-SITAC-LIVE-FEEDBACK): the name a mission maker gave a group (« SA-6 nord ») tells what no radar sees.
+An enemy unit, aircraft or loss has no `group` but a `group_id`, and its `name` is replaced, as an enemy pilot's unit name is: both are neutral (`enemy-` and 12 characters), the same from a read to the next, and drawn anew when the bot starts.
+Its `type` stays, and so does an enemy pilot's `playerName`, which the server's list of players shows anyway.
 
 An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
 
@@ -226,6 +234,17 @@ The answer is the mission's: `{key, id, ok, reason, message}` (and `server`, ask
 The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafLive.websiteAction` in the mission, else `veafCampaignEconomy.websiteAction` for a mission built before VMCT FEAT-SITAC-LIVE-ANY-MISSION); the mission answers `campaignActionResult`, matched by `id`.
 The mission logs every action with the user's name and role in `dcs.log`, and tells the players' side (`<name> (site): ...`).
 
+### The tactical notes of a server
+`{"kind": "notes", "theatre": "Syria", "notes": [{"id": "7", "side": "blue", "kind": "attack", "text": "...", "author": "Zip", "lat": 35.5, "lon": 36.5}]}` on the same route, with `server` and the role `controller` or `game_master` (VMCT FEAT-SITAC-LIVE-FEEDBACK, `notes.py`).
+`kind` is one of `attack`, `capture`, `resupply`, `defend`, `free`; a text is 200 characters at most, a set 100 notes.
+
+The set is the **whole** set of that server and that theatre: a note it lacks is erased.
+The bot keeps it in `<missions_dir>\Saves\veafSitacNotes.json`, by instance (two servers may share that folder) and by theatre, and hands it to the mission (`campaignNotes`, run by `veafLive.setNotes`), which draws each note on its side's F10 map.
+When a mission starts, it asks for its notes (`campaignMissionStarted`, with its theatre) and the bot hands them over again: **the notes outlive a restart** of the mission, of DCS and of the bot, and they are deleted on the website only.
+Answer: `{key: null, server, ok, drawn}`; `drawn` is the mission's own word, awaited 3 s: false when no mission runs, when its DCS or its VEAF scripts are older than the notes, when it runs on another map or plays a campaign.
+The notes are kept all the same, and handed to each mission that starts and asks.
+A set that cannot be written is 503 `notes_not_saved`, and nothing is drawn.
+
 ### `GET /campaign/point`
 `?key=<instance@folder>` (or `?server=<server>`, the server's own map then) `&user=<website name>&role=<role>&lat=<degrees>&lon=<degrees>`: what DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02), for the website's markpoints and its clicks on an empty point.
 The answer is `{key, elevation, mgrs, latitude, longitude, theatre}`: the terrain elevation in whole metres, DCS's MGRS spelt as in the sitac (`37S BV 12345 67890`), and the latitude and longitude DCS gives back for the point.
@@ -235,6 +254,14 @@ The bot asks the **hook environment** of the campaign's server (`dcsbot.campaign
 It calls the very functions of the F10 map's coordinates window (DCS `Scripts/UI/coords_info.lua`): `Terrain.convertLatLonToMeters`, `Terrain.GetHeight`, `Terrain.GetMGRScoordinates` and `Terrain.convertMetersToLatLon`.
 `Terrain.GetTerrainConfig('SW_bound')` and `('NE_bound')` (km, as the mission editor reads them) tell a point off the map; `Sim.getCurrentMission().mission.theatre` the map the server runs.
 `coord.LLtoMGRS` and `land.getHeight` belong to the mission's scripting environment, and are not used.
+
+## Updating the plugin: DCS must be restarted
+**After an update that changes `lua/commands.lua`, restart DCS itself on each server**, not only the mission nor the bot: DCS loads this file when it starts, and keeps the old one until it stops.
+An old file ignores a command it does not know without a word.
+On 2026-12-15 a server whose DCS had started the day before `campaignAction` was added took no action from the website, and the website said that the mission had not answered.
+
+The file therefore tells its version to the bot with each command (`campaignHook`, `HOOK_VERSION` in `lua/commands.lua` and in `actions.py`: raise both when a command or a field is added).
+A server that tells none within 3 s of an action, and does not answer it either, gets 409 `hook_outdated`; one that tells an older version gets it at once.
 
 ## Errors
 Every error body is `{"reason": ..., "detail": ...}`.
@@ -257,6 +284,9 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | Action with a bad kind, action or field | 422 `bad_request` |
 | Action with a `discord_id` that is not 1 to 20 digits | 422 |
 | Action while the campaign's server is not running | 409 `server_not_running` |
+| Action or point on a server whose DCS runs an older `lua/commands.lua` | 409 `hook_outdated` |
+| Notes from a role other than `controller` and `game_master` | 403 `forbidden` |
+| Notes that could not be written on disk | 503 `notes_not_saved` |
 | More actions than `actions.per_minute` | 429 `rate_limited` |
 | Action that could not be handed to DCS | 503 `action_not_sent` |
 | The mission did not answer within 10 s (a mission without VEAF scripts of this version) | 504 `no_answer` |

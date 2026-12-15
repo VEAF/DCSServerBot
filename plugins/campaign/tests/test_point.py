@@ -132,6 +132,7 @@ def verifier():
 def client(world, verifier):
     service = CampaignService(world.instances, lambda: {"point": {"per_minute": 2}}, ask_point=world.ask_point,
                               point_limiter=actions.RateLimiter(Clock()))
+    world.service = service
     app = FastAPI()
     app.include_router(make_router(service, verifier, "/serverapi"))
     return TestClient(app)
@@ -188,6 +189,9 @@ def test_a_server_on_another_map_or_silent_is_unavailable(client, world):
     world.answer = {**ALEPPO, "theatre": "Caucasus"}
     assert ask(client, user="a").json()["reason"] == "other_theatre"
     world.answer = None
+    old = ask(client, user="b")
+    assert (old.status_code, old.json()["reason"]) == (409, "hook_outdated")
+    world.service.hook_told("inst1", {"version": actions.HOOK_VERSION})
     assert ask(client, user="b").status_code == 504
 
 

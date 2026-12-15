@@ -12,9 +12,8 @@ class CampaignListener(EventListener["Campaign"]):
 
     @event(name="onMissionLoadEnd")
     async def onMissionLoadEnd(self, server: Server, _: dict) -> None:
-        # a new mission run: the last one's live tables and lease are forgotten (VMCT FEAT-SITAC-LIVE-ANY-MISSION)
         if server.instance:
-            self.plugin.service.feed.on_mission_load(server.instance.name)
+            self.plugin.service.mission_loaded(server.instance.name)
 
     @event(name="campaignLivePlayers")
     async def campaignLivePlayers(self, server: Server, data: dict) -> None:
@@ -25,6 +24,23 @@ class CampaignListener(EventListener["Campaign"]):
     async def campaignLiveUnits(self, server: Server, data: dict) -> None:
         if server.instance:
             self.plugin.service.feed.on_units(server.instance.name, data)
+
+    @event(name="campaignLiveAirfields")
+    async def campaignLiveAirfields(self, server: Server, data: dict) -> None:
+        if server.instance:
+            self.plugin.service.feed.on_airfields(server.instance.name, data)
+
+    @event(name="campaignHook")
+    async def campaignHook(self, server: Server, data: dict) -> None:
+        # the version of ``lua/commands.lua`` this DCS server runs, told with each command of the website
+        if server.instance:
+            self.plugin.service.hook_told(server.instance.name, data)
+
+    @event(name="campaignMissionStarted")
+    async def campaignMissionStarted(self, server: Server, data: dict) -> None:
+        # the mission's scripts are up: they ask for the server's tactical notes (``notes.py``)
+        if server.instance:
+            await self.plugin.service.mission_started(server.instance.name, data)
 
     @event(name="campaignRefresh")
     async def campaignRefresh(self, server: Server, data: dict) -> None:

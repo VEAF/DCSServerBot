@@ -35,7 +35,7 @@ class Campaign(Plugin[CampaignListener]):
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
                                        server_ops=self._server_ops, send_action=self._send_action,
                                        ask_point=self._ask_point, fetch_transponders=self._transponders,
-                                       discord_level=self._discord_level)
+                                       discord_level=self._discord_level, send_notes=self._send_notes)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -105,6 +105,19 @@ class Campaign(Plugin[CampaignListener]):
             await server.send_to_dcs({"command": "campaignAction", **request})
         except Exception as error:  # the route answers 503; the bot goes on
             self.log.warning(f"campaign: {instance_name}: cannot send a website action: {error}")
+            return False
+        return True
+
+    async def _send_notes(self, instance_name: str, message: dict[str, Any]) -> bool:
+        """Hand a message of the tactical notes to the mission of an instance's server (``lua/commands.lua``)."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        if server is None:
+            return False
+        try:
+            await server.send_to_dcs({"command": "campaignNotes", **message})
+        except Exception as error:  # the notes are kept, and sent again when the mission starts; the bot goes on
+            self.log.warning(f"campaign: {instance_name}: cannot send the tactical notes: {error}")
             return False
         return True
 

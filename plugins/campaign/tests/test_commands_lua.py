@@ -19,9 +19,10 @@ COMMANDS = PROJECT_ROOT / "plugins" / "campaign" / "lua" / "commands.lua"
 HOOK = r"""
 dcsbot = {}
 sent = {}
+bot = {}
 log = { write = function() end, DEBUG = 0, ERROR = 1 }
 net = { dostring_in = function(env, code) table.insert(sent, { env = env, code = code }) end }
-local utils = { basicSerialize = function(s) return string.format('%q', s) end, sendBotTable = function() end }
+local utils = { basicSerialize = function(s) return string.format('%q', s) end, sendBotTable = function(t) table.insert(bot, t) end }
 require = function(name) if name == 'DCSServerBotUtils' then return utils end return {} end
 """
 

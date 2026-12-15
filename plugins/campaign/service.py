@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
@@ -18,7 +19,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
-from . import actions, history, live, point, reader, transponders
+from . import actions, history, live, notes, point, reader, transponders
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +64,8 @@ class CampaignService:
                  ask_point: Callable[[str, float, float], Awaitable[dict[str, Any] | None]] | None = None,
                  point_limiter: actions.RateLimiter | None = None,
                  fetch_transponders: Callable[[str], Awaitable[list[Any] | None]] | None = None,
-                 discord_level: Callable[[int], Awaitable[int | None]] | None = None):
+                 discord_level: Callable[[int], Awaitable[int | None]] | None = None,
+                 send_notes: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
@@ -76,6 +78,12 @@ class CampaignService:
         self._fetch_transponders = fetch_transponders
         #: the level the veafpilots table gives a Discord id (the veafpilots plugin); None when it gives none
         self._discord_level = discord_level
+        #: hands a message of the tactical notes to the mission of an instance's server; False when it could not
+        self._send_notes = send_notes
+        #: by instance, the version of ``lua/commands.lua`` its DCS server runs, as it tells it (``campaignHook``)
+        self.hooks: dict[str, int] = {}
+        #: by instance, one set of notes written and sent at a time: the mission puts a set's messages together in order
+        self._notes_locks: dict[str, asyncio.Lock] = {}
         self.limiter = limiter or actions.RateLimiter()
         #: asks the hook environment of an instance's server what DCS gives for a point; None when it did not answer
         self._ask_point = ask_point
@@ -358,8 +366,11 @@ class CampaignService:
 
         Raises:
             reader.CampaignError: 403 ``forbidden``, 422 ``bad_request``, 404 ``unknown_campaign``, 409
-                ``server_not_running``, 429 ``rate_limited``, 503 ``action_not_sent``, 504 ``no_answer``.
+                ``server_not_running`` or ``hook_outdated``, 429 ``rate_limited``, 503 ``action_not_sent``, 504
+                ``no_answer``.
         """
+        if body.get("kind") == actions.NOTES_KIND:
+            return await self.run_notes(key, user, role, body, server)
         discord_level = None
         if role in actions.PILOT_ROLES:
             discord_level = await self._level_of_discord_id(discord_id)
@@ -373,10 +384,18 @@ class CampaignService:
         per_minute = int(((self._config() or {}).get("actions") or {}).get("per_minute", actions.DEFAULT_PER_MINUTE))
         if not self.limiter.allow(user, per_minute):
             raise reader.CampaignError(429, "rate_limited", f"{per_minute} actions a minute at most")
+        if self.hooks.get(info.name, actions.HOOK_VERSION) < actions.HOOK_VERSION:
+            raise self._hook_outdated(info)
         answer = self.answers.expect(request["id"])
         try:
             if not await self._send_action(info.name, request):
                 raise reader.CampaignError(503, "action_not_sent", "the action could not be handed to the mission")
+            if info.name not in self.hooks:
+                # a current hook tells its version before the mission runs anything: no word of it, nor an answer, and
+                # the server runs the file of before the update
+                await asyncio.wait({answer}, timeout=min(actions.OLD_HOOK_SECONDS, self._answer_seconds))
+                if not answer.done() and info.name not in self.hooks:
+                    raise self._hook_outdated(info)
             data = await asyncio.wait_for(answer, self._answer_seconds)
         except asyncio.TimeoutError as error:
             raise reader.CampaignError(504, "no_answer", "the mission did not answer") from error
@@ -387,6 +406,93 @@ class CampaignService:
                  request["level"], request["kind"], "done" if data.get("ok") else f"refused, {data.get('reason')}")
         return {**names, "id": request["id"], "ok": data.get("ok") is True, "reason": data.get("reason"),
                 "message": data.get("message")}
+
+    @staticmethod
+    def _hook_outdated(info: InstanceInfo) -> reader.CampaignError:
+        """The server's DCS runs a ``lua/commands.lua`` older than this plugin: only a restart of DCS loads the new one."""
+        return reader.CampaignError(409, "hook_outdated",
+                                    f"{info.server_name or info.name} must be restarted: its DCS runs an older version "
+                                    "of the bot's campaign plugin")
+
+    def mission_loaded(self, instance: str) -> None:
+        """A new mission run: the last one's live tables and lease are forgotten, and the version its hook told, since
+        DCS may have been restarted with the file of an update."""
+        self.feed.on_mission_load(instance)
+        self.hooks.pop(instance, None)
+
+    def hook_told(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignHook`` arrived: the version of ``lua/commands.lua`` the instance's DCS server runs."""
+        version = data.get("version")
+        if isinstance(version, (int, float)) and not isinstance(version, bool):
+            self.hooks[instance] = int(version)
+
+    # -- the tactical notes ------------------------------------------------------------------
+
+    async def run_notes(self, key: str | None, user: str, role: str, body: dict[str, Any], server: str | None
+                        ) -> dict[str, Any]:
+        """Keep a server's tactical notes for a theatre, and draw them in its mission (VMCT FEAT-SITAC-LIVE-FEEDBACK).
+
+        The set is whole: what it lacks is erased.  ``drawn`` is the running mission's own word: false when the server
+        is down, its DCS or its mission older than the notes, on another map, or running a campaign (it draws none).
+        The notes are kept all the same, and handed to each mission that starts and asks.
+
+        Raises:
+            reader.CampaignError: 403 ``forbidden``, 422 ``bad_request``, 404 ``unknown_server``, 503
+                ``notes_not_saved``.
+        """
+        if role not in notes.ROLES:
+            raise reader.CampaignError(403, "forbidden", f"the role {role!r} writes no note")
+        if not server or key:
+            raise reader.CampaignError(422, "bad_request", "the notes are a server's, not a campaign's")
+        try:
+            theatre, wanted = notes.read_set(body)
+        except actions.ActionRefused as refused:
+            raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
+        found, info = self._target(None, None, None, server)
+        request_id = uuid.uuid4().hex
+        answer = self.answers.expect(request_id)
+        drawn = False
+        try:
+            async with self._notes_lock(info.name):
+                if not info.missions_dir:
+                    raise OSError("the instance has no missions folder")
+                notes.save(info.missions_dir, info.name, theatre, wanted)
+                sent = info.server_status in LEASE_STATUSES and await self._draw_notes(
+                    info.name, theatre, wanted, request_id)
+            if sent:
+                drawn = (await asyncio.wait_for(answer, actions.NOTES_SECONDS)).get("ok") is True
+        except asyncio.TimeoutError:
+            log.info("campaign: %s: the mission did not say it drew the notes", info.name)
+        except OSError as error:
+            log.warning("campaign: %s: cannot keep the tactical notes: %s", info.name, error)
+            raise reader.CampaignError(503, "notes_not_saved", "the notes could not be kept on the server") from error
+        finally:
+            self.answers.forget(request_id)
+        log.info("campaign: %s: %s (%s) set %d notes on %s", info.name, user, role, len(wanted), theatre)
+        return {**self._names(found, info), "ok": True, "drawn": drawn}
+
+    def _notes_lock(self, instance: str) -> asyncio.Lock:
+        return self._notes_locks.setdefault(instance, asyncio.Lock())
+
+    async def _draw_notes(self, instance: str, theatre: str, wanted: list[dict[str, Any]],
+                          request_id: str | None = None) -> bool:
+        """Send a set, under the instance's lock; the mission answers the one that carries an id."""
+        if self._send_notes is None:
+            return False
+        for message in notes.messages(theatre, wanted):
+            if not await self._send_notes(instance, {**message, "id": request_id} if request_id else message):
+                return False
+        return True
+
+    async def mission_started(self, instance: str, data: dict[str, Any]) -> None:
+        """A mission asks for its notes as it starts (``campaignMissionStarted``): the server's for that theatre, an
+        empty set included, so that it stops asking."""
+        theatre = data.get("theatre")
+        info = next((i for i in self._instances() if i.name == instance), None)
+        if not isinstance(theatre, str) or info is None or not info.missions_dir:
+            return
+        async with self._notes_lock(instance):
+            await self._draw_notes(instance, theatre, notes.load(info.missions_dir, instance).get(theatre, []))
 
     # -- DCS's answer for a point ------------------------------------------------------------
 
@@ -400,7 +506,7 @@ class CampaignService:
 
         Raises:
             reader.CampaignError: 403 ``forbidden``, 422 ``bad_request`` or ``outside_theatre``, 404 ``unknown_campaign``,
-                409 ``server_not_running`` or ``other_theatre``, 429 ``rate_limited``, 502 ``dcs_error``, 504 ``no_answer``.
+                409 ``server_not_running``, ``hook_outdated`` or ``other_theatre``, 429 ``rate_limited``, 502 ``dcs_error``, 504 ``no_answer``.
         """
         if not actions.acts(role):
             raise reader.CampaignError(403, "forbidden", f"the role {role!r} gets no point from DCS")
@@ -419,9 +525,11 @@ class CampaignService:
             theatre = (await self.reader.read(found.state_path)).block.get("theatre") if found is not None else None
         except reader.CampaignError:
             theatre = None  # a save that cannot be read now: the server's own map is taken as the campaign's
+        answer = await self._ask_point(info.name, lat, lon)
+        if answer is None and self.hooks.get(info.name, 0) < actions.HOOK_VERSION:
+            raise self._hook_outdated(info)
         try:
-            return {**self._names(found, info), **point.answer_of(await self._ask_point(info.name, lat, lon),
-                                                        theatre if isinstance(theatre, str) else None)}
+            return {**self._names(found, info), **point.answer_of(answer, theatre if isinstance(theatre, str) else None)}
         except point.PointRefused as refused:
             raise reader.CampaignError(refused.status, refused.reason, str(refused)) from refused
 

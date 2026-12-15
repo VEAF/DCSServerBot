@@ -4,17 +4,44 @@ local Terrain = base.require('terrain')
 local Sim   = base.Sim
 local dcsbot= base.dcsbot
 
+-- The version of this file, announced to the bot with each command of the website (actions.HOOK_VERSION). DCS loads this
+-- file when it STARTS: after an update of the plugin, a server that was not restarted keeps the old file and ignores
+-- the commands it lacks without a word. The bot hears no version then, and says so instead of « no answer ».
+-- Raise it, and actions.HOOK_VERSION, when a command or a field is added here.
+local HOOK_VERSION = 1
+
+local function announce()
+    utils.sendBotTable({ command = 'campaignHook', version = HOOK_VERSION })
+end
+
 -- Open or renew the live feed of a VMCT mission, a campaign or not (VEAF scripts' veafLive; veafCampaign before VMCT
 -- FEAT-SITAC-LIVE-ANY-MISSION): the mission sends the players' aircraft and the ground units to the bot until the lease
 -- runs out. A mission without the function ignores it.
 function dcsbot.campaignRealtimeLease(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignRealtimeLease()')
+    announce()
     local seconds = math.floor(tonumber(json.seconds) or 60)
     local script = string.format(
         'if veafLive and veafLive.lease then veafLive.lease(%d) '
         .. 'elseif veafCampaign and veafCampaign.realtimeLease then veafCampaign.realtimeLease(%d) end',
         seconds, seconds)
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
+end
+
+-- The whitelisted fields of a table, as a Lua table literal: numbers, texts and booleans only.
+local function literal(source, fields)
+    local parts = {}
+    for _, field in ipairs(fields) do
+        local value = source[field]
+        if type(value) == 'number' then
+            table.insert(parts, string.format('[%q] = %.10g', field, value))
+        elseif type(value) == 'string' then
+            table.insert(parts, string.format('[%q] = %s', field, utils.basicSerialize(value)))
+        elseif type(value) == 'boolean' then
+            table.insert(parts, string.format('[%q] = %s', field, tostring(value)))
+        end
+    end
+    return table.concat(parts, ', ')
 end
 
 -- The fields of a website action (plugins/campaign/actions.py) handed to the mission, in a Lua table literal.
@@ -27,19 +54,26 @@ local ACTION_FIELDS = { "id", "user", "role", "level", "kind", "lat", "lon", "te
 -- without the function ignores it, and the bot answers no_answer.
 function dcsbot.campaignAction(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignAction()')
-    local parts = {}
-    for _, field in ipairs(ACTION_FIELDS) do
-        local value = json[field]
-        if type(value) == 'number' then
-            table.insert(parts, string.format('[%q] = %.10g', field, value))
-        elseif type(value) == 'string' then
-            table.insert(parts, string.format('[%q] = %s', field, utils.basicSerialize(value)))
-        end
-    end
-    local request = '{' .. table.concat(parts, ', ') .. '}'
+    announce()
+    local request = '{' .. literal(json, ACTION_FIELDS) .. '}'
     local script = 'if veafLive and veafLive.websiteAction then veafLive.websiteAction(' .. request .. ') '
         .. 'elseif veafCampaignEconomy and veafCampaignEconomy.websiteAction then '
         .. 'veafCampaignEconomy.websiteAction(' .. request .. ') end'
+    net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
+end
+
+-- Hand the mission a message of its server's tactical notes (VMCT FEAT-SITAC-LIVE-FEEDBACK, plugins/campaign/notes.py):
+-- veafLive draws them on their side's F10 map. A mission without the function ignores them.
+local NOTE_FIELDS = { "id", "side", "kind", "text", "author", "lat", "lon" }
+function dcsbot.campaignNotes(json)
+    log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignNotes()')
+    announce()
+    local notes = {}
+    for _, note in ipairs(json.notes or {}) do
+        table.insert(notes, '{' .. literal(note, NOTE_FIELDS) .. '}')
+    end
+    local script = 'if veafLive and veafLive.setNotes then veafLive.setNotes({'
+        .. literal(json, { "id", "theatre", "first", "last" }) .. ', notes = {' .. table.concat(notes, ', ') .. '}}) end'
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 
@@ -50,6 +84,7 @@ end
 -- the server runs. A failing call answers its `error`, at once.
 function dcsbot.campaignPoint(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignPoint()')
+    announce()
     local msg = { command = 'campaignPoint' }
     local ok, err = base.pcall(function()
         local mission = Sim.getCurrentMission()

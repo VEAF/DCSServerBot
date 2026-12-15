@@ -240,6 +240,7 @@ def test_the_rate_limit_is_429(client, world):
 
 
 def test_a_mission_that_does_not_answer_is_504(client, world, service):
+    service.hook_told("inst1", {"version": actions.HOOK_VERSION})
     world.answer = None
     r = act(client)
     assert r.status_code == 504 and r.json()["reason"] == "no_answer"

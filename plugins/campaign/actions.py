@@ -29,6 +29,8 @@ BASE_LEVEL = 0
 
 #: The kinds of action, and the campaign menu's actions.
 KINDS = ("marker", "campaign")
+#: The kind that hands a server's tactical notes over (``notes.py``): no marker command, no mission answer.
+NOTES_KIND = "notes"
 CAMPAIGN_ACTIONS = ("buy", "upgrade", "assault")
 
 #: The fields a request may carry to the mission, beyond its kind; anything else is dropped.
@@ -45,6 +47,14 @@ RATE_WINDOW_SECONDS = 60.0
 
 #: Seconds the bot waits for the mission's answer.
 ANSWER_SECONDS = 10.0
+#: Seconds it waits when the server's hook never told its version (``lua/commands.lua``): a current hook tells it as it
+#: takes the command, before the mission runs it.
+OLD_HOOK_SECONDS = 3.0
+#: Seconds the mission has to say it drew a set of tactical notes; they are kept whatever it says.
+NOTES_SECONDS = 3.0
+#: The version of ``lua/commands.lua`` this plugin goes with.  DCS loads the file when it starts: a server not restarted
+#: since an update runs the old one (VMCT FEAT-SITAC-LIVE-FEEDBACK).
+HOOK_VERSION = 1
 
 
 class ActionRefused(Exception):
