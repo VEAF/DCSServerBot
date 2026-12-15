@@ -315,9 +315,10 @@ class CampaignService:
         """The last live tables of a campaign's mission, while its lease runs, in ``view`` (``full`` for the game
         master, ``advanced`` for the controller: the players' side is read from the campaign's save).
 
-        Given ``server`` alone, the tables of that server's mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION): both sides
-        are played, so the side whose radars count (``detected``) and whose pilots' fuel and weapons the controller
-        sees is ``side``, blue by default."""
+        Given ``server`` alone, the tables of that server's mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION): the side whose
+        radars count (``detected``) and whose pilots' fuel and weapons the controller sees is the players' side when
+        the mission says one (a campaign's: the same cut as by its key, whatever ``side`` asks), else ``side``, blue
+        by default."""
         found, info = self._target(key, server_name, campaign, server)
         tables = self.feed.view(info.name)
         # the transponders from SRS, joined to their aircraft before the cut (FEAT-CAMPAIGN-SITAC-CONTROLLER 17)
@@ -328,7 +329,7 @@ class CampaignService:
         if found is not None and view != "full":
             own = reader.player_side_of((await self.reader.read(found.state_path)).block)
         else:
-            own = side or reader.DEFAULT_PLAYER_SIDE
+            own = self.feed.side(info.name) or side or reader.DEFAULT_PLAYER_SIDE
         tables = reader.live_view_of(tables, view, own)
         # ``view`` says which cut this is, so a website can refuse a bot too old to know the parameter (it would
         # ignore it and serve ``full``)

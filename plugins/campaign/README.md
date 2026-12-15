@@ -132,18 +132,18 @@ Answer: `{key, lease_seconds}`, or `{key: null, server, lease_seconds}`.
 409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
 
 ### `GET /campaign/live`
-Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save; any other value is a 422).
+Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save, or said by its mission when it is asked by server; any other value is a 422).
 Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
 `started` is the real time the mission run started, as the mission says, else when the bot saw it load; the website keys its contact cards on it.
 `received` says whether the mission sent a feed since it loaded: a mission without VMCT's `veafLive` never does.
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
-`refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
+`refresh.seq` counts the capture pushes since the mission loaded (a new mission counts from 0 again): when it moves, the website reads `/campaign/sitac` again.
 
 **Game master and controller only.** The website calls both routes only for a game master (`view=full`) or a controller, the GCI or air traffic controller (`view=advanced`); as for the views, the bot trusts it and checks nothing more than the key.
 A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
 The `full` live tables are whole: every unit, whatever its `detected` tag; a `detected` of `{blue, red}` leaves as the side's boolean.
-The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save, or the `side` asked for a server:
+The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save, or for a server the side its mission says (a campaign's mission sends `side` with its players), else the `side` asked:
 
 | table | `advanced` |
 |---|---|

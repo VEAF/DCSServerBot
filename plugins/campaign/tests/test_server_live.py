@@ -216,6 +216,23 @@ def test_the_side_defaults_to_blue(client, service):
     assert sorted(u["name"] for u in body["units"]) == ["Blue-1", "Red-seen"]
 
 
+def test_a_campaign_asked_by_server_is_cut_for_its_players_side(client, service):
+    # GIVEN a campaign's mission, whose players fly red: it says so, and its ``detected`` is red's
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"players": [pilot("Zip", "blue"), pilot("Bob", "red")], "side": "red"})
+    service.feed.on_units("inst2", {"pass": 1, "first": 1, "last": True, "units": [
+        dict(ground("Blue-seen", "blue", 0, 0), detected=True), dict(ground("Blue-hidden", "blue", 0, 0), detected=False),
+        dict(ground("Red-1", "red", 0, 0), detected=False)]})
+
+    # WHEN the website asks by server, for the blue side
+    body = get_live(client, view="advanced", side="blue").json()
+
+    # THEN the cut is red's, as by the campaign's key: no hidden enemy, no blue pilot's fuel
+    assert body["side"] == "red"
+    assert sorted(u["name"] for u in body["units"]) == ["Blue-seen", "Red-1"]
+    assert "fuel" not in {p["playerName"]: p for p in body["players"]}["Zip"]
+
+
 def test_a_bad_side_is_422(client):
     assert get_live(client, side="green").status_code == 422
 

@@ -31,7 +31,8 @@ class _Feed:
     lease_seconds: float = DEFAULT_LEASE_SECONDS
     players: list[Any] = field(default_factory=list)
     players_at: float | None = None
-    #: the enemy AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``)
+    #: the AI aircraft in flight, sent with the players (``aircraft`` of ``campaignLivePlayers``): a campaign's enemy
+    #: ones, or both sides' outside a campaign
     aircraft: list[Any] = field(default_factory=list)
     #: the missiles, bombs and rocket salvos in flight, sent with the players (``weapons`` of ``campaignLivePlayers``):
     #: the game master's only, ``reader.live_view_of`` drops them from any other view
@@ -52,6 +53,9 @@ class _Feed:
     loaded_at: float | None = None
     #: whether the mission sent a feed since it loaded: a mission without VMCT's ``veafLive`` never does
     received: bool = False
+    #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
+    #: both sides play
+    side: str | None = None
 
 
 def lease_seconds(value: Any) -> int:
@@ -98,6 +102,8 @@ class LiveFeed:
         started = data.get("started")
         if isinstance(started, (int, float)) and not isinstance(started, bool):
             feed.started = float(started)
+        side = data.get("side")
+        feed.side = side if side in ("blue", "red") else None
         feed.players = players if isinstance(players, list) else []
         aircraft = data.get("aircraft")
         feed.aircraft = aircraft if isinstance(aircraft, list) else []
@@ -129,10 +135,16 @@ class LiveFeed:
         feed.refresh_at = self._clock()
         feed.captures = captures if isinstance(captures, list) else []
 
+    def side(self, instance: str) -> str | None:
+        """The players' side the mission says (a campaign's), None when both sides play or nothing arrived."""
+        feed = self._feeds.get(instance)
+        return feed.side if feed else None
+
     def view(self, instance: str) -> dict[str, Any]:
         """What the live route serves: the lease left, the last players and the last complete pass of units, each
         with its age; empty lists when no lease runs, or for a table older than the lease.  ``refresh`` counts the
-        captures pushed since the bot started, so the website reads the sitac again when it moves."""
+        captures pushed since the mission loaded, so the website reads the sitac again when it moves (a new mission
+        counts from 0 again: a client compares with ``!=``, never ``>``)."""
         feed = self._feeds.get(instance) or _Feed()
         now = self._clock()
         leased = self._leased(feed, now)
