@@ -69,7 +69,8 @@ def new_block():
 
 
 def groups(units):
-    return [u["group"] for u in units]
+    # an enemy group leaves the advanced view under a neutral name (conftest.py reads it plain)
+    return [u["group"] if "group" in u else u["group_id"] for u in units]
 
 
 # ----------------------------------------------------------------------------------- reader
@@ -146,7 +147,7 @@ def test_advanced_losses_are_a_whitelist():
     block["losses"] = [loss("red", "red seen dead", True, secret=1, name="Aleppo garrison #1")]
     out = reader.advanced_view(block)["losses"]
     assert out == [{"side": "red", "kind": "garrison", "type": "T-72B", "role": "heavy_armor",
-                    "group": "red seen dead", "lat": 36.4, "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo",
+                    "group_id": "red seen dead", "lat": 36.4, "lon": 37.1, "mgrs": "37SBV1234", "zone": "Aleppo",
                     "at": 4810.5, "time": 1765648800, "by": "Zip", "detected": True}]
 
 

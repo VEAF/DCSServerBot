@@ -322,7 +322,8 @@ def test_the_advanced_live_table_keeps_only_the_detected_enemy_aircraft(client, 
         plane("ours", side="blue", detected=False)]})
     body = live_get(client, view="advanced").json()
     assert [a["name"] for a in body["aircraft"]] == ["seen", "ours"]
-    assert body["aircraft"][0] == {k: v for k, v in plane("seen", detected=True).items() if k != "secret"}
+    assert body["aircraft"][0] == {
+        "group_id" if k == "group" else k: v for k, v in plane("seen", detected=True).items() if k != "secret"}
 
 
 def test_the_advanced_live_table_keeps_the_players_of_both_sides_whitelisted(client, service):

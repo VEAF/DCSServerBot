@@ -10,8 +10,10 @@ tested alone and reused.  Nothing in it names a particular community.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
+import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -470,9 +472,38 @@ def _known(entries: Any, own: str) -> list[dict[str, Any]]:
         if isinstance(entries, list) else []
 
 
+#: Made anew at each start of the bot: the neutral names cannot be worked out from the mission's file.
+_MASK_KEY = secrets.token_bytes(16)
+
+
+def _mask(name: str) -> str:
+    """A neutral name in place of an enemy one: the same for the same name while the bot runs, and it says nothing."""
+    return "enemy-" + hashlib.blake2b(name.encode("utf-8"), key=_MASK_KEY, digest_size=6).hexdigest()
+
+
+def _without_enemy_names(entries: list[dict[str, Any]], own: str, side_key: str = "side") -> list[dict[str, Any]]:
+    """The entries with the names the mission maker gave the enemy taken away (VMCT FEAT-SITAC-LIVE-FEEDBACK): « SA-6
+    nord » tells what no radar sees.  An enemy ``group`` becomes ``group_id`` and an enemy unit's ``name`` is replaced,
+    both by a neutral name (``_mask``): the website still knows a contact from a read to the next, and a battery's
+    units from another's."""
+    out = []
+    for entry in entries:
+        if entry.get(side_key) != own:
+            entry = dict(entry)
+            group = entry.pop("group", None)
+            if isinstance(group, str) and group:
+                entry["group_id"] = _mask(group)
+            if isinstance(entry.get("name"), str) and entry["name"]:
+                entry["name"] = _mask(entry["name"])
+            else:
+                entry.pop("name", None)
+        out.append(entry)
+    return out
+
+
 def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
-    """The units an advanced pilot knows (``_known``), whitelisted."""
-    return _pick_with_path(_known(units, own), ADVANCED_UNIT_KEYS)
+    """The units an advanced pilot knows (``_known``), whitelisted, the enemy's without their names."""
+    return _without_enemy_names(_pick_with_path(_known(units, own), ADVANCED_UNIT_KEYS), own)
 
 
 def _advanced_zones(zones: list[dict[str, Any]], source: Any) -> None:
@@ -534,7 +565,7 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
     if "units" in block:
         out["units"] = _advanced_units(block["units"], own)
     if "losses" in block:
-        out["losses"] = _pick_all(_known(block["losses"], own), ADVANCED_LOSS_KEYS)
+        out["losses"] = _without_enemy_names(_pick_all(_known(block["losses"], own), ADVANCED_LOSS_KEYS), own)
     supply = block.get("supply")
     if isinstance(supply, dict) and isinstance(supply.get(own), dict):
         out["supply"] = {own: _advanced_supply(supply[own])}
@@ -574,14 +605,28 @@ def _live_players(players: Any, own: str) -> list[dict[str, Any]]:
         else:
             item = {k: player[k] for k in LIVE_PLAYER_KEYS if k in player}
         out.append(item)
-    return out
+    return _without_enemy_names(out, own, "coalition")
+
+
+def _live_units(units: Any, own: str) -> list[dict[str, Any]]:
+    """The live units an advanced pilot knows, whitelisted, the enemy's without their names."""
+    return _without_enemy_names(_pick_with_path(_known(units, own), LIVE_UNIT_KEYS), own)
+
+
+def _own_airfields(airfields: Any, own: str) -> list[dict[str, Any]] | None:
+    """The airfields ``own`` holds (VMCT FEAT-SITAC-ATC-OWN-SIDE: a controller works his side's fields); None when the
+    mission did not send them."""
+    if not isinstance(airfields, list):
+        return None
+    return [{k: a[k] for k in ("id", "name", "side") if k in a} for a in airfields if a.get("side") == own]
 
 
 def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
     the players of both sides, as the public and advanced views of the save do (the players' side ones with their fuel
     and weapons, ``_live_players``), and the aircraft and ground units an
-    advanced pilot knows (``_known``, ``own`` the players' side), whitelisted; never the weapons in flight, the game
+    advanced pilot knows (``_known``, ``own`` the players' side), whitelisted, the enemy's names taken away
+    (``_without_enemy_names``), and the airfields ``own`` holds; never the weapons in flight, the game
     master's only (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
     tables = {**tables, "aircraft": with_detected_for(tables.get("aircraft"), own),
               "units": with_detected_for(tables.get("units"), own)}
@@ -589,8 +634,9 @@ def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
         return tables
     return {**tables,
             "players": _live_players(tables.get("players"), own),
-            "aircraft": _pick_with_path(_known(tables.get("aircraft"), own), LIVE_UNIT_KEYS),
-            "units": _pick_with_path(_known(tables.get("units"), own), LIVE_UNIT_KEYS),
+            "aircraft": _live_units(tables.get("aircraft"), own),
+            "units": _live_units(tables.get("units"), own),
+            "airfields": _own_airfields(tables.get("airfields"), own),
             "weapons": []}
 
 

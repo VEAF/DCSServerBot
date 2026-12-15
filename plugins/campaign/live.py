@@ -10,6 +10,8 @@ sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded 
   default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
   pass is complete when its ``last`` batch arrives, and only complete passes are served;
+- ``campaignLiveAirfields``: ``{time, airfields}``, ``{id, name, side}`` per airfield, when a lease opens or is renewed
+  and when one changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK);
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
 
 Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.
@@ -53,6 +55,9 @@ class _Feed:
     loaded_at: int | None = None
     #: whether the mission sent a feed since it loaded: a mission without VMCT's ``veafLive`` never does
     received: bool = False
+    #: the airfields and their sides (``campaignLiveAirfields``), None until the mission sends them: an older VMCT never
+    #: does, and the website then draws them with no side
+    airfields: list[Any] | None = None
     #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
     #: both sides play
     side: str | None = None
@@ -112,6 +117,13 @@ class LiveFeed:
         feed.weapons = weapons if isinstance(weapons, list) else []
         feed.players_at = self._clock()
 
+    def on_airfields(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignLiveAirfields`` table arrived: the map's airfields, ``{id, name, side}`` each."""
+        airfields = data.get("airfields")
+        # an empty Lua table arrives as an object
+        self._feed(instance).airfields = [a for a in airfields if isinstance(a, dict)] \
+            if isinstance(airfields, list) else []
+
     def on_units(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLiveUnits`` batch arrived: added to its pass, and the pass served once its last batch is in.
         A batch of another pass, or the first batch of a pass (a mission started again counts from 1), starts a new
@@ -166,6 +178,7 @@ class LiveFeed:
             "units": feed.units if units_fresh else [],
             "units_age_seconds": age(feed.units_at) if units_fresh else None,
             "units_pass": feed.units_pass if units_fresh else None,
+            "airfields": feed.airfields if leased else None,
             "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
             "started": feed.started if feed.started is not None else feed.loaded_at,
             "received": feed.received,

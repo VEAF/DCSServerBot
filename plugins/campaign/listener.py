@@ -26,6 +26,23 @@ class CampaignListener(EventListener["Campaign"]):
         if server.instance:
             self.plugin.service.feed.on_units(server.instance.name, data)
 
+    @event(name="campaignLiveAirfields")
+    async def campaignLiveAirfields(self, server: Server, data: dict) -> None:
+        if server.instance:
+            self.plugin.service.feed.on_airfields(server.instance.name, data)
+
+    @event(name="campaignHook")
+    async def campaignHook(self, server: Server, data: dict) -> None:
+        # the version of ``lua/commands.lua`` this DCS server runs, told with each command of the website
+        if server.instance:
+            self.plugin.service.hook_told(server.instance.name, data)
+
+    @event(name="campaignMissionStarted")
+    async def campaignMissionStarted(self, server: Server, data: dict) -> None:
+        # the mission's scripts are up: they ask for the server's tactical notes (``notes.py``)
+        if server.instance:
+            await self.plugin.service.mission_started(server.instance.name, data)
+
     @event(name="campaignRefresh")
     async def campaignRefresh(self, server: Server, data: dict) -> None:
         if server.instance:
