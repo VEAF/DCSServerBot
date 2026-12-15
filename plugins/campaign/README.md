@@ -103,36 +103,47 @@ A save file cut in the middle of a multi-byte character (a player's name) is a c
 ## The live feed
 The state file is written once a minute: asking for it faster shows nothing new.
 For a game master or a controller (GCI, air traffic control) who wants to follow the aircraft as they fly, the mission also sends positions straight to the bot, **only while a lease is open**.
-The mission's side is the VEAF scripts (`veafCampaign`, VEAF-Mission-Creation-Tools, FEAT-CAMPAIGN-SITAC-REALTIME); a mission without them ignores the lease.
+The mission's side is the VEAF scripts (`veafLive`, VEAF-Mission-Creation-Tools, FEAT-CAMPAIGN-SITAC-REALTIME and FEAT-SITAC-LIVE-ANY-MISSION); a mission without them ignores the lease.
+Any VMCT mission sends the feed, a campaign or not (an Open Training, an operation): the routes take a campaign, or a server (`server`, below).
 
 1. The website opens the lease with `POST /campaign/live/lease` and renews it every 30 s while its "Real-time" switch is on.
-2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafCampaign.realtimeLease(seconds)` in the mission environment.
+2. The bot hands it to the mission: `campaignRealtimeLease` (this plugin's `lua/commands.lua`) runs `veafLive.lease(seconds)` in the mission environment (`veafCampaign.realtimeLease(seconds)` for a mission built before VMCT FEAT-SITAC-LIVE-ANY-MISSION).
 3. While the lease runs, the mission sends through `dcsbot.sendBotTable`, and this plugin's listener keeps in memory (never on disk) the last table of each:
-   - `campaignLivePlayers` `{time, players, aircraft}`: the players' aircraft, every second by default, and the enemy AI aircraft in flight (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees true) and `speed` (ground speed, m/s), and for a players' side pilot `fuel` (a fraction of a full internal tank) and `weapons` (`{name, count, kind}` each); and, as the table's own `weapons`, the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS): `id` (the same through the weapon's flight), `latitude`, `longitude`, `altitude`, `heading`, `speed`, `type` (DCS's), `name` (its display name), `category` (`missile`, `bomb` or `rocket`), `shooter` (the player's name, else the unit's), `shooterType`, `side` and `count` (a salvo's rockets);
+   - `campaignLivePlayers` `{time, started, players, aircraft}`: the players' aircraft, every second by default, and the AI aircraft in flight (the enemy's in a campaign, both sides' in any other mission) (`aircraft`, same shape as a `units` entry of `kind` `aircraft` plus `name`), in the `players` shape of the `sitac` block plus `name` (the unit), `heading` (degrees true) and `speed` (ground speed, m/s), and for a players' side pilot `fuel` (a fraction of a full internal tank) and `weapons` (`{name, count, kind}` each); and, as the table's own `weapons`, the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS): `id` (the same through the weapon's flight), `latitude`, `longitude`, `altitude`, `heading`, `speed`, `type` (DCS's), `name` (its display name), `category` (`missile`, `bomb` or `rocket`), `shooter` (the player's name, else the unit's), `shooterType`, `side` and `count` (a salvo's rockets);
    - `campaignLiveUnits` `{time, pass, first, count, total, last, units}`: the ground units, every 3 s by default, a batch at a time, in the `units` shape of the `sitac` block plus `name`. The units of a pass are served once its `last` batch is in; a pass cut short is dropped.
+   - Outside a campaign, the units are both sides' ground units and ships of the activated groups, each with `detected = {blue, red}` (whether that side's radars see it, its own side always true), and every pilot carries his `fuel` and `weapons`; the bot cuts them for the side asked (below).
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
 At each capture, the mission pushes `campaignRefresh` `{time, captures}` once the save that holds it is written, lease or not.
 The plugin reads the instance's campaigns at once, so the next `/campaign/sitac` finds the new state parsed, and counts the push in the live route's `refresh`.
 
-The rates are the mission's settings (`dynamic.realtime` of the campaign); the bot has none.
+The rates are the mission's settings (`dynamic.realtime` of the campaign, 1 s, 3 s and batches of 50 for any other mission); the bot has none.
+When a mission loads, the plugin forgets the last one's tables and lease (`onMissionLoadEnd`).
+
+### A server rather than a campaign
+The four live routes (`/campaign/live/lease`, `/campaign/live`, `/campaign/action`, `/campaign/point`) take `server`, the DCS server's name or its instance's, in place of a campaign (VMCT FEAT-SITAC-LIVE-ANY-MISSION).
+Their answer then carries `key: null` and `server`; an unknown server, or one outside the configured `instances`, is 404 `unknown_server`.
+The paths are those of the campaign, so a reverse proxy that lets the campaign's live routes through lets these through too.
+The website lists the servers, their map and whether they are private from restapi's `/servers`.
 
 ### `POST /campaign/live/lease`
-Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), `seconds` (1 to 300, default 60; anything else is a 422), and `view` (`full`, the default, or `advanced`; `public` is a 422). The view changes nothing to the lease: there is one per mission, whoever asks.
-Answer: `{key, lease_seconds}`.
+Parameters: the campaign, as for `/campaign/sitac` (`key`, or `server_name` and `campaign`), or `server`, `seconds` (1 to 300, default 60; anything else is a 422), and `view` (`full`, the default, or `advanced`; `public` is a 422). The view changes nothing to the lease: there is one per mission, whoever asks.
+Answer: `{key, lease_seconds}`, or `{key: null, server, lease_seconds}`.
 409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
 
 ### `GET /campaign/live`
-Parameters: the campaign, as above, and `view`: `full` (the default) or `advanced`; `public` is a 422.
-Answer: `{key, view, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}}`.
+Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save; any other value is a 422).
+Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
+`started` is the real time the mission run started, as the mission says, else when the bot saw it load; the website keys its contact cards on it.
+`received` says whether the mission sent a feed since it loaded: a mission without VMCT's `veafLive` never does.
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
 `refresh.seq` counts the capture pushes since the bot started: when it moves, the website reads `/campaign/sitac` again.
 
 **Game master and controller only.** The website calls both routes only for a game master (`view=full`) or a controller, the GCI or air traffic controller (`view=advanced`); as for the views, the bot trusts it and checks nothing more than the key.
 A route that `restapi.yaml` leaves open to anyone (level `none`) answers 403.
-The `full` live tables are whole: every unit, whatever its `detected` tag.
-The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save:
+The `full` live tables are whole: every unit, whatever its `detected` tag; a `detected` of `{blue, red}` leaves as the side's boolean.
+The `advanced` live tables are cut as the `advanced` view is, before they leave the bot (`reader.live_view_of`), the players' side read from the campaign's save, or the `side` asked for a server:
 
 | table | `advanced` |
 |---|---|
@@ -193,7 +204,7 @@ A failure at any step leaves the before-restore copy, and both slots whole (each
 
 ## The website's actions
 A website user acts in the running mission (VMCT FEAT-CAMPAIGN-SITAC-GAME-MASTER): a VEAF marker command at a point of the map, or an action of the players' campaign menu (the shop, a zone upgrade, the assault order).
-**The bot is a thin adapter**: it gives the website user a VEAF security level, bounds the rate per user, and hands the request to the mission, which runs it through the same functions as in game (`veafCampaignEconomy.websiteAction`) and answers.
+**The bot is a thin adapter**: it gives the website user a VEAF security level, bounds the rate per user, and hands the request to the mission, which runs it through the same functions as in game (`veafLive.websiteAction`, which hands a campaign's to `veafCampaignEconomy.websiteAction`) and answers.
 
 The level is the one the user has **in game** (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): the website says whether he has the base level (`pilot`) and sends his Discord id; the bot reads the level of that id in the table [`veafpilots`](../veafpilots/README.md) writes `veaf-pilots.txt` from — the roles of `config/plugins/veafpilots.yaml`, and the exception on any of his verified UCIDs (`veafpilots.level_of_discord_id`). One table for DCS and the website.
 
@@ -204,17 +215,19 @@ The level is the one the user has **in game** (VMCT FEAT-CAMPAIGN-SITAC-ACCESS):
 | anything else (`public`, `advanced`, ...) | none | 403 `forbidden`, before the mission |
 
 ### `POST /campaign/action`
-`?key=<instance@folder>&user=<website name>&role=<role>&discord_id=<the user's Discord id, optional>`, and a JSON body:
+`?key=<instance@folder>` (or `?server=<server>`) `&user=<website name>&role=<role>&discord_id=<the user's Discord id, optional>`, and a JSON body:
 - `{"kind": "marker", "lat": 36.5, "lon": 37.1, "text": "-smoke red"}`: a marker command at that point;
 - `{"kind": "campaign", "action": "buy", "item": "intel", "target": "Anadan"}`, `{"kind": "campaign", "action": "upgrade", "upgrade": "sa15", "zone": "Minakh"}` or `{"kind": "campaign", "action": "assault", "from": "Minakh", "to": "Tal Rifaat"}`: the campaign menu, paid from the players' side credits.
 
+A marker command may carry `"side": "blue"` or `"red"`, the side it runs for in a mission that is not a campaign (blue by default; a campaign runs it for its players' side); any other side is a 422.
+Outside a campaign, only `marker` runs: the mission answers `bad_request` to `campaign`.
 Only these fields go to the mission (texts of 200 characters at most); never raw Lua.
-The answer is the mission's: `{key, id, ok, reason, message}`, `reason` one of `level` (above the user's level), `policy` (reserved or turned off in this mission), `unknown`, `not_run`, `refused` (the shop, or a command such as `_task`, said no; `message` says why, as told in game), `bad_request`, `error`.
-The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafCampaignEconomy.websiteAction` in the mission); the mission answers `campaignActionResult`, matched by `id`.
+The answer is the mission's: `{key, id, ok, reason, message}` (and `server`, asked by server), `reason` one of `level` (above the user's level), `policy` (reserved or turned off in this mission), `unknown`, `not_run`, `refused` (the shop, or a command such as `_task`, said no; `message` says why, as told in game), `bad_request`, `error`.
+The bot sends `campaignAction` to DCS (`lua/commands.lua` builds the request as a Lua table and runs `veafLive.websiteAction` in the mission, else `veafCampaignEconomy.websiteAction` for a mission built before VMCT FEAT-SITAC-LIVE-ANY-MISSION); the mission answers `campaignActionResult`, matched by `id`.
 The mission logs every action with the user's name and role in `dcs.log`, and tells the players' side (`<name> (site): ...`).
 
 ### `GET /campaign/point`
-`?key=<instance@folder>&user=<website name>&role=<role>&lat=<degrees>&lon=<degrees>`: what DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02), for the website's markpoints and its clicks on an empty point.
+`?key=<instance@folder>` (or `?server=<server>`, the server's own map then) `&user=<website name>&role=<role>&lat=<degrees>&lon=<degrees>`: what DCS gives for a point of the map (VMCT FEAT-CAMPAIGN-SITAC-ELEVATION 02), for the website's markpoints and its clicks on an empty point.
 The answer is `{key, elevation, mgrs, latitude, longitude, theatre}`: the terrain elevation in whole metres, DCS's MGRS spelt as in the sitac (`37S BV 12345 67890`), and the latitude and longitude DCS gives back for the point.
 The roles are those of the actions: `pilot`, `controller` and `game_master`; any other is 403 `forbidden`, before the server is asked.
 
@@ -231,7 +244,8 @@ Every error body is `{"reason": ..., "detail": ...}`.
 | No key, or a level too low | 403 (from `restapi`'s verifier) |
 | Unknown instance, folder, or key; a name with a separator, a drive or `..` | 404 `unknown_campaign` |
 | Folder with a state but no `sitac` block (older campaign build) | 404 `no_sitac_block` |
-| `key` and `server_name`/`campaign` all missing | 422 `missing_parameter` |
+| `key` and `server_name`/`campaign` all missing (and `server` too, on the live routes) | 422 `missing_parameter` |
+| Live route for a server this node does not run, or outside `instances` | 404 `unknown_server` |
 | No whole save on disk (both slots being written or cut, or a legacy file and its `.tmp` both cut) | the last whole block kept in memory, with `stale: true` |
 | No whole save on disk and none in memory (the bot restarted during a drain) | 503 `state_unreadable`, `Retry-After: 5` (never a cut file) |
 | No state file at all | 503 `state_missing`, `Retry-After: 5` |

@@ -2,7 +2,8 @@
 point, or an action of the players' campaign menu (the shop, the zone upgrades, the assault order).
 
 The bot is a thin adapter: it gives the website user a VEAF security level, bounds the rate per user, hands the request
-to the mission (``campaignAction``, run by ``veafCampaignEconomy.websiteAction``) and waits for its answer
+to the mission (``campaignAction``, run by ``veafLive.websiteAction``, which a campaign hands to
+``veafCampaignEconomy.websiteAction``) and waits for its answer
 (``campaignActionResult``).  The mission decides everything else, with the same functions as in game.
 
 The level is the one the user has in game (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): the website says whether he has the base
@@ -33,6 +34,10 @@ CAMPAIGN_ACTIONS = ("buy", "upgrade", "assault")
 #: The fields a request may carry to the mission, beyond its kind; anything else is dropped.
 TEXT_FIELDS = ("text", "action", "item", "target", "upgrade", "zone", "from", "to")
 MAX_TEXT = 200
+
+#: The sides an action may be run for, outside a campaign (VMCT FEAT-SITAC-LIVE-ANY-MISSION): the mission runs a marker
+#: command for the side asked, blue by default.  A campaign runs it for its players' side and ignores the field.
+SIDES = ("blue", "red")
 
 #: Actions a user may run in ``RATE_WINDOW_SECONDS``, by default; ``actions.per_minute`` in the plugin's config.
 DEFAULT_PER_MINUTE = 6
@@ -93,6 +98,11 @@ def build_request(user: str, role: str, body: dict[str, Any], discord_level: int
         if not isinstance(value, str) or len(value) > MAX_TEXT:
             raise ActionRefused(422, "bad_request", f"{field} is a text of {MAX_TEXT} characters at most")
         request[field] = value
+    side = body.get("side")
+    if side is not None:
+        if side not in SIDES:
+            raise ActionRefused(422, "bad_request", f"side is one of {', '.join(SIDES)}")
+        request["side"] = side
     if kind == "marker":
         for field in ("lat", "lon"):
             value = body.get(field)
