@@ -163,7 +163,7 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
 | `airfields` | those the side holds (VMCT FEAT-SITAC-ATC-OWN-SIDE) |
-| `weapons` | always empty: the weapons in flight are the game master's only (David, 2026-12-10), a shot shown to a pilot would give away what he cannot see |
+| `weapons` | those fired by the side the view is cut for (David, 2026-12-16), with `id`, `type`, `name`, `category`, `shooter`, `shooterType`, `side`, `count`, `latitude`, `longitude`, `altitude`, `heading`, `speed`; never an enemy one, even aimed at the reader, nor one without a side: it would give away what he cannot see. Only a campaign's mission sends weapons. Where they ended (`impacts`) stays the game master's |
 
 **No enemy name leaves the `advanced` view**, of the live tables or of the save (VMCT FEAT-SITAC-LIVE-FEEDBACK): the name a mission maker gave a group (« SA-6 nord ») tells what no radar sees.
 An enemy unit, aircraft or loss has no `group` but a `group_id`, and its `name` is replaced, as an enemy pilot's unit name is: both are neutral (`enemy-` and 12 characters), the same from a read to the next, and drawn anew when the bot starts.

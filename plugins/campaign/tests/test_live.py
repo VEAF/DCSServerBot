@@ -20,7 +20,7 @@ pytest.importorskip("httpx")
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from plugins.campaign import live  # noqa: E402
+from plugins.campaign import live, reader  # noqa: E402
 from plugins.campaign.service import CampaignService, InstanceInfo, make_router  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "Saves"
@@ -435,8 +435,24 @@ def test_the_game_master_sees_every_weapon_in_flight(client, service):
     assert live_get(client, view="full").json()["weapons"] == [weapon(1), weapon(2, "red")]
 
 
-def test_the_controller_sees_no_weapon_in_flight(client, service):
-    # the game master's only (David, 2026-12-10): a shot shown to a pilot would give away what he cannot see
+def test_the_controller_sees_his_sides_weapons_in_flight_alone(client, service):
+    # his side's only (David, 2026-12-16): an enemy shot, or one of no known side, would give away what he cannot see
     lease(client, view="advanced")
-    service.feed.on_players("inst1", {"players": [player()], "weapons": [weapon(1), weapon(2, "red")]})
-    assert live_get(client, view="advanced").json()["weapons"] == []
+    nobody = {k: v for k, v in weapon(3).items() if k != "side"}
+    ours = {**weapon(1), "target": {"type": "Kub 1S91 str", "side": "red"}}
+    service.feed.on_players("inst1", {"players": [player()],
+                                      "weapons": [ours, weapon(2, "red"), nobody, weapon(4, "neutral"), "junk"]})
+    # the keys listed only: what it is aimed at stays in the bot
+    assert live_get(client, view="advanced").json()["weapons"] == [weapon(1)]
+
+
+@pytest.mark.parametrize("own, kept", [("blue", [1]), ("red", [2])])
+def test_the_weapons_are_cut_for_either_side(own, kept):
+    tables = {"weapons": [weapon(1), weapon(2, "red")]}
+    assert [w["id"] for w in reader.live_view_of(tables, "advanced", own)["weapons"]] == kept
+    assert reader.live_view_of(tables, "full", own)["weapons"] == tables["weapons"]
+
+
+@pytest.mark.parametrize("weapons", [None, "junk", {}])
+def test_odd_weapons_are_none_for_the_controller(weapons):
+    assert reader.live_view_of({"weapons": weapons}, "advanced", "blue")["weapons"] == []
