@@ -137,12 +137,18 @@ Answer: `{key, lease_seconds}`, or `{key: null, server, lease_seconds}`.
 409 `server_not_running` when the campaign's server is neither `Running` nor `Paused`; 503 `lease_not_sent` when the bot could not reach it.
 
 ### `GET /campaign/live`
-Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save, or said by its mission when it is asked by server; any other value is a 422).
+Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save, or said by its mission when it is asked by server; any other value is a 422), and `slots` (`true` or `false`, the default).
 Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, airfields, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
 `started` is the real time the mission run started, as the mission says, else when the bot saw it load; the website keys its contact cards on it.
 `received` says whether the mission sent a feed since it loaded: a mission without VMCT's `veafLive` never does.
 `airfields` is `null` until the mission sends them, and with no lease: a mission built before VMCT FEAT-SITAC-LIVE-FEEDBACK never does.
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
+`slots=true` adds `slots`, `{<ucid>: "blue" | "red"}`: the side of the slot each player connected to the server holds now (VMCT FEAT-SITAC-PILOT-SIDE-BY-SLOT).
+A spectator, a player who picked a side and no slot yet, and a player who left are not in it; a Combined Arms slot counts.
+A crew member of a multicrew aircraft has his pilot's side when DCS gives him none.
+It is empty for a campaign asked by key, and for one asked by server once its mission said its side, with its first live table: its map follows its players' side, whatever the slot.
+It comes with or without a lease, from the bot's own players: nothing is asked to DCS, and the Lua hook did not change for it.
+**It holds UCIDs**: the website's backend reads it to pick the side of a pilot's map, and must never hand it to a browser.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).
 `refresh.seq` counts the capture pushes since the mission loaded (a new mission counts from 0 again): when it moves, the website reads `/campaign/sitac` again.
 

@@ -9,7 +9,7 @@ from services.webservice.api_auth import ApiAuthPolicy, ApiVerifier
 from services.webservice.registry import exclude_router, include_router_counted
 from typing import Any, Type
 
-from . import point
+from . import point, slots
 from .listener import CampaignListener
 from .service import CampaignService, InstanceInfo, ServerOps, make_router
 
@@ -35,7 +35,8 @@ class Campaign(Plugin[CampaignListener]):
         self.service = CampaignService(self._instances, self.get_config, self._send_lease,
                                        server_ops=self._server_ops, send_action=self._send_action,
                                        ask_point=self._ask_point, fetch_transponders=self._transponders,
-                                       discord_level=self._discord_level, send_notes=self._send_notes)
+                                       discord_level=self._discord_level, send_notes=self._send_notes,
+                                       slots=self._slots)
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -94,6 +95,12 @@ class Campaign(Plugin[CampaignListener]):
         if server is None or srs is None:
             return None
         return await srs.transponders(server)
+
+    def _slots(self, instance_name: str) -> dict[str, str]:
+        """The side of the slot each player connected to an instance's server holds now, by UCID."""
+        instance = self.node.instances.get(instance_name)
+        server = instance.server if instance else None
+        return slots.by_ucid(server.get_active_players()) if server else {}
 
     async def _send_action(self, instance_name: str, request: dict[str, Any]) -> bool:
         """Hand a website action to the mission of an instance's server (``lua/commands.lua``)."""
