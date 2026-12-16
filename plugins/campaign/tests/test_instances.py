@@ -39,7 +39,7 @@ def test_private_follows_the_servers_password(server, private):
 
 def test_the_slots_are_those_of_the_server_s_active_players():
     # GIVEN a server with one player in a red slot, and an instance with no server
-    player = SimpleNamespace(ucid="a" * 32, slot=12, unit_type="MiG-29S", side=SimpleNamespace(name="RED"))
+    player = SimpleNamespace(ucid="a" * 32, slot=12, sub_slot=0, unit_type="MiG-29S", side=SimpleNamespace(name="RED"))
     server = SimpleNamespace(get_active_players=lambda: [player])
     cog = SimpleNamespace(node=SimpleNamespace(instances={"up": _instance("up", server), "bare": _instance("bare", None)}))
 

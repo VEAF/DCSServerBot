@@ -142,7 +142,8 @@ Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, playe
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `slots=true` adds `slots`, `{<ucid>: "blue" | "red"}`: the side of the slot each player connected to the server holds now (VMCT FEAT-SITAC-PILOT-SIDE-BY-SLOT).
 A spectator, a player who picked a side and no slot yet, and a player who left are not in it; a Combined Arms slot counts.
-It is empty for a campaign, asked by key or by server: its map follows its players' side, whatever the slot.
+A crew member of a multicrew aircraft has his pilot's side when DCS gives him none.
+It is empty for a campaign asked by key, and for one asked by server once its mission said its side, with its first live table: its map follows its players' side, whatever the slot.
 It comes with or without a lease, from the bot's own players: nothing is asked to DCS, and the Lua hook did not change for it.
 **It holds UCIDs**: the website's backend reads it to pick the side of a pilot's map, and must never hand it to a browser.
 `view` is the cut served, so a website can refuse the answer of a bot too old to know the parameter (it ignores it and serves `full`).

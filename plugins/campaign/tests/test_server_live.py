@@ -328,9 +328,17 @@ def test_a_campaign_gives_no_slot_side(client, world, service):
 
 
 class Player:
-    def __init__(self, ucid, side, slot=12, unit_type="F-16C_50"):
-        self.ucid, self.slot, self.unit_type = ucid, slot, unit_type
+    def __init__(self, ucid, side, slot=12, unit_type="F-16C_50", sub_slot=0):
+        self.ucid, self.slot, self.unit_type, self.sub_slot = ucid, slot, unit_type, sub_slot
         self.side = types.SimpleNamespace(name=side)
+
+
+@pytest.mark.parametrize("crew_side", ["NEUTRAL", "RED"])
+def test_a_crew_member_flies_for_his_pilot_s_side(crew_side):
+    # DCS may give the side 0 to whoever takes the second seat of a multicrew aircraft
+    rio = Player(ZIP, crew_side, slot=12, sub_slot=1)
+    assert slots.by_ucid([rio, Player(BOB, "RED", slot=12)]) == {ZIP: "red", BOB: "red"}
+    assert slots.by_ucid([Player(ZIP, "NEUTRAL", slot=12, sub_slot=1), Player(BOB, "RED", slot=13)]) == {BOB: "red"}
 
 
 @pytest.mark.parametrize(("player", "side"), [

@@ -25,5 +25,17 @@ def side_of(player: Any) -> str | None:
 
 
 def by_ucid(players: Iterable[Any]) -> dict[str, str]:
-    """The sides of the players who hold a slot, by UCID."""
-    return {player.ucid: side for player in players if (side := side_of(player)) is not None}
+    """The sides of the players who hold a slot, by UCID.
+
+    A crew member flies for his pilot's side: DCS may give the side 0 to whoever takes the second seat of a multicrew
+    aircraft (the mission plugin's hook works round it too)."""
+    players = list(players)
+    pilots = {player.slot: side_of(player) for player in players if player.sub_slot == 0}
+    sides = {}
+    for player in players:
+        side = side_of(player)
+        if side is None and player.sub_slot > 0:
+            side = pilots.get(player.slot)
+        if side is not None:
+            sides[player.ucid] = side
+    return sides
