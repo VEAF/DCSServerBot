@@ -40,7 +40,8 @@ class Clock:
 
 def player(name="Zip"):
     return {"name": "Viper 1-1", "playerName": name, "coalition": "blue", "unitType": "F-16C_50",
-            "latitude": 36.5, "longitude": 37.0, "altitude": 3000, "heading": 90, "speed": 200}
+            "latitude": 36.5, "longitude": 37.0, "altitude": 3000, "pressure_altitude": 3090.4, "heading": 90,
+            "speed": 200}
 
 
 def unit(name):
@@ -309,7 +310,8 @@ def live_get(client, **params):
 
 def plane(name, side="red", detected=None):
     entry = {"name": name, "side": side, "kind": "aircraft", "type": "MiG-29A", "group": "CAP", "lat": 36, "lon": 37,
-             "mgrs": "37S BV 1 2", "zone": "Anadan", "altitude": 6000, "heading": 270, "speed": 220, "secret": 1}
+             "mgrs": "37S BV 1 2", "zone": "Anadan", "altitude": 6000, "pressure_altitude": 6120.5, "heading": 270, "speed": 220,
+             "secret": 1}
     if detected is not None:
         entry["detected"] = detected
     return entry

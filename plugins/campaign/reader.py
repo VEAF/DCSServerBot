@@ -309,9 +309,12 @@ PUBLIC_CONVOY_KEYS = ("side", "from", "to", "units")
 #: A player's ``callsign`` (his DCS slot's) and ``spawnedAt`` (the mission time of his birth in that aircraft) are
 #: public: the website shows the callsign wherever the aircraft shows, and keys its contact card by the pair « player
 #: + spawn » (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 16).  ``objectId``, the live table's key to SRS, never leaves.
-PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude", "callsign",
-                      "spawnedAt")
-PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "frequency", "tacan")
+#: ``pressure_altitude`` (m), what an altimeter set to 1013.25 hPa reads, goes wherever an aircraft's ``altitude`` does:
+#: the website's flight level (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 06).  Absent from an older mission.
+PUBLIC_PLAYER_KEYS = ("playerName", "unitType", "coalition", "latitude", "longitude", "altitude", "pressure_altitude",
+                      "callsign", "spawnedAt")
+PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude", "altitude", "pressure_altitude",
+                       "frequency", "tacan")
 #: What a side's stock and credits are called in the block (``resources`` today, ``stock`` in newer writers), and its air
 #: stock (``air``, VMCT FEAT-CAMPAIGN-AIR-ECONOMY: what the airbases make, paying everything the AI flies). A side's
 #: ``priority_base``, the base it concentrates its defence on when short of aircraft, is not listed: game master only.
@@ -438,12 +441,12 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 #: The keys the advanced view lets through, per unit and per part of a side's supply (whitelists, as in public).
 #: ``detected`` decides what leaves (``_known``) and leaves too: it reveals nothing, an enemy entry that leaves is
 #: ``detected = true``, and the website's profiles show an enemy unit only with it (FEAT-CAMPAIGN-SITAC-CONTROLLER).
-#: ``altitude`` (m) belongs to the enemy aircraft (``kind = "aircraft"``); ``heading`` (degrees true) and ``speed`` (ground
+#: ``altitude`` and ``pressure_altitude`` (m) belong to the enemy aircraft (``kind = "aircraft"``); ``heading`` (degrees true) and ``speed`` (ground
 #: speed, m/s) to every unit, aircraft and ground (FEAT-CAMPAIGN-SITAC-CONTROLLER 06 and 07); ``threat`` (m) to an air
 #: defence unit, its engagement range (FEAT-CAMPAIGN-SITAC-CONTROLLER 12); ``elevation`` (m) to a ground unit, the
 #: terrain at its place (FEAT-CAMPAIGN-SITAC-ELEVATION 01).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
-                      "altitude", "heading", "speed", "threat", "elevation", "detected")
+                      "altitude", "pressure_altitude", "heading", "speed", "threat", "elevation", "detected")
 #: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
 #: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
 #: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
