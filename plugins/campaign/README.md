@@ -92,7 +92,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | `shop` | absent | the players' shop for the website's campaign panel: `items` (`id`, `title`, `price`, `targets` `[{name, title}]` when it takes one), `upgrades` (`id`, `title`, `price`), `upgrade_zones` (`[{name, title}]`), `assaults` (`price`, `orders` `[{from, to}]`, blue only) | whole |
 | task (`missions`, the players' board) | `id`, `title`, `description` (an `air` task's progress), `kind`, `zone`, `reward`, `by` (`gm` for a game master's), `ends` (a `defend`'s, in mission time); a `free` task, or any with a `text`, without its `title`, which is made of that text | `public` + every `title`, and a `free` task's `text` and `target` (`[lat, lon]`) | adds `isRunning`, `isEscortMission` |
 | `playerStats` (the ranking, by player name) | `Points`, `Air`, `Helo`, `SAM`, `Ground Units`, `Infantry`, `Structure`, `Deaths`, `Warehouse delivery`, numbers only | same | whole |
-| `ejectedPilots` (the players' side's only, as VMCT writes them) | `playerName`, `latitude`, `longitude`, `altitude`, `elevation`, `lostCredits` | same | whole |
+| `ejectedPilots` (the players' side's only, as VMCT writes them) | `playerName` (for an AI pilot, VMCT's label with his aircraft's unit name), `latitude`, `longitude`, `altitude`, `elevation`, `lostCredits` | same | whole |
 | every other key | absent | absent | present |
 
 Public and advanced are **whitelists**, at every level: a field added to the block, to a zone, a convoy, a unit or a delivery later stays private until it is listed here and in `reader.py`.
