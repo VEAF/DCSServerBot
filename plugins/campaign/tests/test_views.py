@@ -84,8 +84,93 @@ def test_public_has_the_old_sitac_and_no_more():
     assert out["convoys"] == [{"from": "Minakh", "side": "blue", "to": "Tal Rifaat", "units": 3}]
     assert out["players"][0]["playerName"] == "Zip"
     assert [s["name"] for s in out["support"]] == ["Arco", "Overlord", "Texaco"]
-    for absent in ("units", "supply", "playerStats", "ejectedPilots", "missions"):
+    for absent in ("units", "supply"):
         assert absent not in out
+
+
+ORDER = "Escort Colt 1 to the bridge"
+BOARD = [
+    {"id": 1, "title": "Attack Aleppo (250 cr.)", "description": "", "isRunning": True, "isEscortMission": False,
+     "kind": "attack", "zone": "Aleppo", "reward": 250},
+    {"id": 2, "title": "Defend Minakh (100 cr.)", "description": "", "kind": "defend", "zone": "Minakh",
+     "reward": 100, "by": "gm", "ends": 5400},
+    {"id": 3, "title": f"{ORDER} (80 cr.)", "description": "", "kind": "free", "reward": 80, "by": "gm",
+     "text": ORDER, "target": [36.41, 37.02]},
+]
+EJECTED = {"playerName": "Paluche", "latitude": 36.45, "longitude": 36.95, "altitude": 412, "elevation": 405,
+           "lostCredits": 15}
+STATS = {"Points": 420, "Air": 1, "Helo": 2, "SAM": 2, "Ground Units": 7, "Infantry": 3, "Structure": 1,
+         "Warehouse delivery": 2, "Deaths": 1}
+
+
+def board_block(own="blue"):
+    block = new_block()
+    block["player_side"] = own
+    block["missions"] = [dict(m) for m in BOARD]
+    block["ejectedPilots"] = [dict(EJECTED)]
+    block["playerStats"] = {"Zip": dict(STATS)}
+    return block
+
+
+@pytest.mark.parametrize("own", ["blue", "red"])
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_missions_ranking_and_ejected_pilots_leave_in_every_view(view, own):
+    out = reader.view_of(board_block(own), view)
+    assert out["player_side"] == own
+    assert out["missions"][0] == {"id": 1, "title": "Attack Aleppo (250 cr.)", "description": "", "kind": "attack",
+                                  "zone": "Aleppo", "reward": 250}
+    assert out["missions"][1] == BOARD[1]
+    assert out["ejectedPilots"] == [EJECTED]
+    assert out["playerStats"] == {"Zip": STATS}
+
+
+def test_public_lists_a_free_task_without_its_order_nor_its_target():
+    out = reader.public_view(board_block())
+    # its title is made of its text, so it stays home too
+    assert out["missions"][2] == {"id": 3, "description": "", "kind": "free", "reward": 80, "by": "gm"}
+    assert ORDER not in str(out) and "37.02" not in str(out["missions"])
+
+
+def test_public_drops_the_title_of_any_task_that_has_a_text():
+    block = board_block()
+    block["missions"] = [{"id": 4, "title": ORDER, "kind": "new_kind", "text": ORDER},
+                         {"id": 5, "title": ORDER, "text": ORDER}, {"id": 6, "title": ORDER, "kind": "free"}]
+    assert reader.public_view(block)["missions"] == [{"id": 4, "kind": "new_kind"}, {"id": 5},
+                                                     {"id": 6, "kind": "free"}]
+
+
+def test_advanced_has_a_free_task_whole():
+    assert reader.advanced_view(board_block())["missions"][2] == BOARD[2]
+
+
+def test_advanced_target_is_a_point_or_nothing():
+    block = board_block()
+    block["missions"][2]["target"] = {"group": "red hidden"}
+    assert "target" not in reader.advanced_view(block)["missions"][2]
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_a_key_added_to_the_three_lists_stays_home(view):
+    block = board_block()
+    block["missions"][0]["group"] = "secret"
+    block["ejectedPilots"][0]["ucid"] = "secret"
+    block["playerStats"]["Zip"].update(ucid="secret", SecretCount=99, Air="secret", Helo=True)
+    block["playerStats"]["broken"] = "secret"
+    out = reader.view_of(block, view)
+    assert "secret" not in str(out) and "SecretCount" not in str(out)
+    assert out["playerStats"] == {"Zip": {k: v for k, v in STATS.items() if k not in ("Air", "Helo")}}
+
+
+@pytest.mark.parametrize("view", ["public", "advanced"])
+def test_the_three_lists_empty_absent_or_malformed_break_no_view(view):
+    block = board_block()
+    block.update(missions={}, ejectedPilots={}, playerStats=[])
+    out = reader.view_of(block, view)
+    assert out["missions"] == [] and out["ejectedPilots"] == [] and out["playerStats"] == {}
+    for key in ("missions", "ejectedPilots", "playerStats"):
+        del block[key]
+    out = reader.view_of(block, view)
+    assert not {"missions", "ejectedPilots", "playerStats"} & set(out)
 
 
 def test_public_has_the_blue_stock_only():

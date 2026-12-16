@@ -284,7 +284,7 @@ VIEWS = ("public", "advanced", "full")
 #: ``started``: the real time the mission run started (VMCT FEAT-CAMPAIGN-SITAC-CONTROLLER 16), a new value is a
 #: restart, when the website clears its contact cards.
 PUBLIC_TOP_KEYS = ("theatre", "campaign", "updated", "started", "zones", "connections", "front", "territory",
-                   "bullseye", "convoys", "players", "support", "sides")
+                   "bullseye", "convoys", "players", "support", "sides", "missions", "playerStats", "ejectedPilots")
 PUBLIC_ZONE_KEYS = ("name", "kind", "lat", "lon", "mgrs", "owner", "waypoint", "awake",
                     # the terrain elevation at its centre, metres (FEAT-CAMPAIGN-SITAC-ELEVATION 01): on every chart
                     "elevation",
@@ -316,6 +316,16 @@ PUBLIC_SUPPORT_KEYS = ("name", "kind", "side", "alive", "latitude", "longitude",
 #: stock (``air``, VMCT FEAT-CAMPAIGN-AIR-ECONOMY: what the airbases make, paying everything the AI flies). A side's
 #: ``priority_base``, the base it concentrates its defence on when short of aircraft, is not listed: game master only.
 PUBLIC_SIDE_KEYS = ("resources", "stock", "credits", "air")
+#: A task of the players' board (``missions``), told to their whole side in game; ``by`` is ``gm`` for a game master's.
+#: A ``free`` task's order (``text``) and place (``target``) are the side's: its ``title``, made of the text, leaves with
+#: them in the advanced view only (``_public_missions``).
+PUBLIC_MISSION_KEYS = ("id", "title", "description", "kind", "zone", "reward", "by", "ends")
+#: A pilot's figures in the ranking (``playerStats``, by player name): his credits, then what he destroyed, lost and
+#: delivered. Numbers only.
+PUBLIC_STAT_KEYS = ("Points", "Air", "Helo", "SAM", "Ground Units", "Infantry", "Structure", "Deaths",
+                    "Warehouse delivery")
+#: A pilot on the ground that the CSAR waits for: VMCT lists the players' side's only.
+PUBLIC_EJECTED_KEYS = ("playerName", "latitude", "longitude", "altitude", "elevation", "lostCredits")
 #: The sides a campaign's players may fly, and the one assumed when the block does not say (older writers).
 PLAYER_SIDES = ("blue", "red")
 DEFAULT_PLAYER_SIDE = "blue"
@@ -361,11 +371,31 @@ def _pick_all(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return [{k: i[k] for k in keys if k in i} for i in items if isinstance(i, dict)] if isinstance(items, list) else []
 
 
+def _public_missions(missions: Any) -> list[dict[str, Any]]:
+    """The tasks of the players' board; one with an order of the game master's (``free``, or any with a ``text``) is
+    listed without its title, which says that order."""
+    out = []
+    for mission in missions if isinstance(missions, list) else []:
+        if isinstance(mission, dict):
+            hidden = mission.get("kind") == "free" or "text" in mission
+            out.append({k: mission[k] for k in PUBLIC_MISSION_KEYS if k in mission and not (hidden and k == "title")})
+    return out
+
+
+def _public_stats(stats: Any) -> dict[str, dict[str, Any]]:
+    """The ranking: each player's known figures."""
+    if not isinstance(stats, dict):
+        return {}
+    return {name: {k: figures[k] for k in PUBLIC_STAT_KEYS if _is_number(figures.get(k))}
+            for name, figures in stats.items() if isinstance(figures, dict)}
+
+
 def public_view(block: dict[str, Any]) -> dict[str, Any]:
     """The part of a ``sitac`` block that a visitor may see: the old SITAC, and only the players' side stock.
 
     This is a whitelist: a key that is not listed here never leaves, so a field added to the block
     later stays private until it is added on purpose.  ``units`` and ``supply`` are not listed.
+    A task's order and target are dropped (``_public_missions``): the advanced view adds them.
     ``player_side`` always leaves, as the side the view was cut for (blue when the block does not say).
     """
     own = player_side_of(block)
@@ -390,6 +420,12 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
         out["players"] = _pick_all(out["players"], PUBLIC_PLAYER_KEYS)
     if "support" in out:
         out["support"] = _pick_all(out["support"], PUBLIC_SUPPORT_KEYS)
+    if "missions" in out:
+        out["missions"] = _public_missions(out["missions"])
+    if "playerStats" in out:
+        out["playerStats"] = _public_stats(out["playerStats"])
+    if "ejectedPilots" in out:
+        out["ejectedPilots"] = _pick_all(out["ejectedPilots"], PUBLIC_EJECTED_KEYS)
     if "bullseye" in out:
         out["bullseye"] = _public_bullseye(out["bullseye"])
     if "sides" in out:
@@ -415,6 +451,9 @@ ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mg
 ADVANCED_INTEL_KEYS = ("level", "seconds")
 ADVANCED_COMPOSITION_KEYS = ("type", "count")
 ADVANCED_CONVOY_KEYS = ("informed", "route")
+#: What the advanced view adds to a task of the players' board: a game master's ``free`` one's order and place
+#: (``[lat, lon]``), which the players' side reads on its F10 map.
+ADVANCED_MISSION_KEYS = ("text", "target")
 ADVANCED_SUPPLY_KEYS = ("stock", "per_hour", "air_stock", "air_per_hour")
 ADVANCED_FACTORY_KEYS = ("zone", "standing", "total")
 ADVANCED_SUPPLY_ROUTE_KEYS = ("zone", "source", "kind", "delay", "cut_off")
@@ -443,6 +482,15 @@ def _pick_with_path(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
     for item in out:
         if "route" in item:
             item["route"] = _path(item["route"])
+    return out
+
+
+def _advanced_missions(missions: Any) -> list[dict[str, Any]]:
+    """The players' tasks with their order and their target; a target that is no point is dropped."""
+    out = _pick_all(missions, PUBLIC_MISSION_KEYS + ADVANCED_MISSION_KEYS)
+    for mission in out:
+        if "target" in mission and not _is_point(mission["target"]):
+            del mission["target"]
     return out
 
 
@@ -551,8 +599,8 @@ def _advanced_shop(shop: dict[str, Any]) -> dict[str, Any]:
 
 
 def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
-    """The public view, plus the detected units and losses, the players' side part of the supply (both optional), and the
-    intelligence on zones and convoys.
+    """The public view, plus the detected units and losses, the players' side part of the supply (both optional), the
+    intelligence on zones and convoys, and the order and target of the players' tasks.
 
     A whitelist like the public view: a key VMCT adds later to a unit or to the supply stays out until listed.
     """
@@ -562,6 +610,8 @@ def advanced_view(block: dict[str, Any]) -> dict[str, Any]:
         _advanced_zones(out["zones"], block.get("zones"))
     if "convoys" in out:
         out["convoys"] = _pick_with_path(block["convoys"], PUBLIC_CONVOY_KEYS + ADVANCED_CONVOY_KEYS)
+    if "missions" in out:
+        out["missions"] = _advanced_missions(block["missions"])
     if "units" in block:
         out["units"] = _advanced_units(block["units"], own)
     if "losses" in block:
