@@ -37,7 +37,7 @@ class _Feed:
     #: ones, or both sides' outside a campaign
     aircraft: list[Any] = field(default_factory=list)
     #: the missiles, bombs and rocket salvos in flight, sent with the players (``weapons`` of ``campaignLivePlayers``):
-    #: the game master's only, ``reader.live_view_of`` drops them from any other view
+    #: all for the game master, ``reader.live_view_of`` keeps a side's own for its controllers and pilots
     weapons: list[Any] = field(default_factory=list)
     units: list[Any] = field(default_factory=list)
     units_at: float | None = None

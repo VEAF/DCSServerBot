@@ -143,7 +143,8 @@ def ground(name, side, blue, red):
 def feed_ot(service):
     service.feed.on_players("inst2", {"players": [pilot("Zip", "blue"), pilot("Bob", "red")],
                                       "aircraft": [dict(ground("Bandit-1", "red", True, True), kind="aircraft")],
-                                      "weapons": [{"name": "AIM-120C"}], "started": 1_764_999_000})
+                                      "weapons": [{"name": "AIM-120C", "side": "blue"}, {"name": "R-77", "side": "red"}],
+                                      "started": 1_764_999_000})
     service.feed.on_units("inst2", {"pass": 1, "first": 1, "last": True, "units": [
         ground("Blue-1", "blue", True, False), ground("Red-seen", "red", True, True),
         ground("Red-hidden", "red", False, True)]})
@@ -195,7 +196,7 @@ def test_the_full_table_holds_every_unit_detected_as_the_side_asked_sees_it(clie
     body = get_live(client, side="red").json()
     assert body["server"] == SERVER and body["key"] is None and body["view"] == "full" and body["side"] == "red"
     assert {u["name"]: u["detected"] for u in body["units"]} == {"Blue-1": False, "Red-seen": True, "Red-hidden": True}
-    assert [w["name"] for w in body["weapons"]] == ["AIM-120C"]
+    assert [w["name"] for w in body["weapons"]] == ["AIM-120C", "R-77"]
     assert body["started"] == 1_764_999_000
 
 
@@ -206,7 +207,7 @@ def test_the_advanced_table_is_cut_for_the_side_asked(client, service):
     assert sorted(u["name"] for u in body["units"]) == ["Red-hidden", "Red-seen"]
     assert all(u["detected"] is True for u in body["units"])
     assert [a["name"] for a in body["aircraft"]] == ["Bandit-1"]
-    assert body["weapons"] == []
+    assert [w["name"] for w in body["weapons"]] == ["R-77"]
     by_name = {p["playerName"]: p for p in body["players"]}
     assert "fuel" in by_name["Bob"] and "fuel" not in by_name["Zip"]
 

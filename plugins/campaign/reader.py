@@ -635,6 +635,9 @@ LIVE_UNIT_KEYS = ADVANCED_UNIT_KEYS + ("name",)
 #: (FEAT-CAMPAIGN-SITAC-CONTROLLER 17, ``transponders.join``): the controller sees our pilots' codes only.
 LIVE_OWN_PLAYER_KEYS = LIVE_PLAYER_KEYS + ("fuel", "weapons", "iff")
 LIVE_WEAPON_KEYS = ("name", "count", "kind")
+#: What the advanced live table gives of a weapon in flight its side fired (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 04).
+LIVE_SHOT_KEYS = ("id", "type", "name", "category", "shooter", "shooterType", "side", "count", "latitude", "longitude",
+                  "altitude", "heading", "speed")
 
 
 def _live_players(players: Any, own: str) -> list[dict[str, Any]]:
@@ -671,13 +674,20 @@ def _own_airfields(airfields: Any, own: str) -> list[dict[str, Any]] | None:
     return [{k: a[k] for k in ("id", "name", "side") if k in a} for a in airfields if a.get("side") == own]
 
 
+def _own_shots(weapons: Any, own: str) -> list[dict[str, Any]]:
+    """The weapons in flight ``own`` fired, whitelisted (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 04).  An enemy one, even
+    aimed at the reader, and one without a side stay in the bot: they would give away what he cannot see."""
+    return _pick_all([w for w in weapons if isinstance(w, dict) and w.get("side") == own], LIVE_SHOT_KEYS) \
+        if isinstance(weapons, list) else []
+
+
 def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     """The live tables (``LiveFeed.view``) as a view shows them: ``full`` whole; ``advanced`` (the controller's) keeps
     the players of both sides, as the public and advanced views of the save do (the players' side ones with their fuel
     and weapons, ``_live_players``), and the aircraft and ground units an
     advanced pilot knows (``_known``, ``own`` the players' side), whitelisted, the enemy's names taken away
-    (``_without_enemy_names``), and the airfields ``own`` holds; never the weapons in flight, the game
-    master's only (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
+    (``_without_enemy_names``), and the airfields ``own`` holds, and the weapons in flight ``own`` fired
+    (``_own_shots``).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
     tables = {**tables, "aircraft": with_detected_for(tables.get("aircraft"), own),
               "units": with_detected_for(tables.get("units"), own)}
     if view == "full":
@@ -687,7 +697,7 @@ def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
             "aircraft": _live_units(tables.get("aircraft"), own),
             "units": _live_units(tables.get("units"), own),
             "airfields": _own_airfields(tables.get("airfields"), own),
-            "weapons": []}
+            "weapons": _own_shots(tables.get("weapons"), own)}
 
 
 def view_of(block: dict[str, Any], view: str) -> dict[str, Any]:
