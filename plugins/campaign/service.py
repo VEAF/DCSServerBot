@@ -65,7 +65,8 @@ class CampaignService:
                  point_limiter: actions.RateLimiter | None = None,
                  fetch_transponders: Callable[[str], Awaitable[list[Any] | None]] | None = None,
                  discord_level: Callable[[int], Awaitable[int | None]] | None = None,
-                 send_notes: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None):
+                 send_notes: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
+                 slots: Callable[[str], dict[str, str]] | None = None):
         self._instances = instances
         self._config = config
         #: hands a lease to the mission of an instance's server; False when it could not
@@ -80,6 +81,8 @@ class CampaignService:
         self._discord_level = discord_level
         #: hands a message of the tactical notes to the mission of an instance's server; False when it could not
         self._send_notes = send_notes
+        #: the side of the slot each player of an instance's server holds now, by UCID (``slots.by_ucid``)
+        self._slots = slots
         #: by instance, the version of ``lua/commands.lua`` its DCS server runs, as it tells it (``campaignHook``)
         self.hooks: dict[str, int] = {}
         #: by instance, one set of notes written and sent at a time: the mission puts a set's messages together in order
@@ -319,14 +322,18 @@ class CampaignService:
         return {**self._names(found, info), "lease_seconds": lease}
 
     async def live(self, key: str | None, server_name: str | None, campaign: str | None, view: str = "full",
-                   server: str | None = None, side: str | None = None) -> dict[str, Any]:
+                   server: str | None = None, side: str | None = None, with_slots: bool = False) -> dict[str, Any]:
         """The last live tables of a campaign's mission, while its lease runs, in ``view`` (``full`` for the game
         master, ``advanced`` for the controller: the players' side is read from the campaign's save).
 
         Given ``server`` alone, the tables of that server's mission (VMCT FEAT-SITAC-LIVE-ANY-MISSION): the side whose
         radars count (``detected``) and whose pilots' fuel and weapons the controller sees is the players' side when
         the mission says one (a campaign's: the same cut as by its key, whatever ``side`` asks), else ``side``, blue
-        by default."""
+        by default.
+
+        ``with_slots`` adds ``slots``, the side of the slot each connected player holds, by UCID (VMCT
+        FEAT-SITAC-PILOT-SIDE-BY-SLOT): for the website's backend alone, which must not pass it on, hence never
+        unless asked.  Empty for a campaign, whose map follows its players' side whatever the slot."""
         found, info = self._target(key, server_name, campaign, server)
         tables = self.feed.view(info.name)
         # the transponders from SRS, joined to their aircraft before the cut (FEAT-CAMPAIGN-SITAC-CONTROLLER 17)
@@ -339,6 +346,9 @@ class CampaignService:
         else:
             own = self.feed.side(info.name) or side or reader.DEFAULT_PLAYER_SIDE
         tables = reader.live_view_of(tables, view, own)
+        if with_slots:
+            both_play = found is None and self.feed.side(info.name) is None
+            tables = {**tables, "slots": self._slots(info.name) if both_play and self._slots is not None else {}}
         # ``view`` says which cut this is, so a website can refuse a bot too old to know the parameter (it would
         # ignore it and serve ``full``)
         return {**self._names(found, info), "view": view, "side": own, **tables}
@@ -600,11 +610,12 @@ def make_router(service: CampaignService, verifier: Any, prefix: str = "") -> AP
                          server_name: str | None = Query(default=None), campaign: str | None = Query(default=None),
                          view: str = Query(default="full", pattern=LIVE_VIEWS),
                          server: str | None = Query(default=None, max_length=200),
-                         side: str | None = Query(default=None, pattern=LIVE_SIDES)):
+                         side: str | None = Query(default=None, pattern=LIVE_SIDES),
+                         slots: bool = Query(default=False)):
         if (refusal := refused(request)) is not None:
             return refusal
         try:
-            return await service.live(key, server_name, campaign, view, server, side)
+            return await service.live(key, server_name, campaign, view, server, side, slots)
         except reader.CampaignError as error:
             return _error(error)
 

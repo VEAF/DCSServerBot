@@ -35,3 +35,14 @@ def test_private_follows_the_servers_password(server, private):
 
     # THEN
     assert info.private is private
+
+
+def test_the_slots_are_those_of_the_server_s_active_players():
+    # GIVEN a server with one player in a red slot, and an instance with no server
+    player = SimpleNamespace(ucid="a" * 32, slot=12, unit_type="MiG-29S", side=SimpleNamespace(name="RED"))
+    server = SimpleNamespace(get_active_players=lambda: [player])
+    cog = SimpleNamespace(node=SimpleNamespace(instances={"up": _instance("up", server), "bare": _instance("bare", None)}))
+
+    # WHEN / THEN
+    assert Campaign._slots(cog, "up") == {"a" * 32: "red"}
+    assert Campaign._slots(cog, "bare") == {} and Campaign._slots(cog, "unknown") == {}

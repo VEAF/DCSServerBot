@@ -7,6 +7,7 @@ with ``detected = {blue, red}``, and every player's fuel and weapons; the bot cu
 import asyncio
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ pytest.importorskip("httpx")
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from plugins.campaign import actions, live, reader  # noqa: E402
+from plugins.campaign import actions, live, reader, slots  # noqa: E402
 from plugins.campaign.service import CampaignService, InstanceInfo, make_router  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "Saves"
@@ -64,6 +65,7 @@ class World:
         self.leases: list[tuple[str, int]] = []
         self.sent: list[tuple[str, dict]] = []
         self.asked: list[tuple[str, float, float]] = []
+        self.slots: dict[str, str] = {}
         self.service: CampaignService | None = None
         shutil.copytree(FIXTURES, root / "inst1" / "Missions" / "Saves", copy_function=shutil.copy)
         (root / "inst2" / "Missions").mkdir(parents=True)
@@ -109,7 +111,8 @@ def wall():
 def service(world, clock, wall):
     service = CampaignService(world.instances, lambda: world.config, world.send_lease, live.LiveFeed(clock, wall),
                               send_action=world.send_action, limiter=actions.RateLimiter(Clock()),
-                              answer_seconds=0.5, ask_point=world.ask_point, point_limiter=actions.RateLimiter(Clock()))
+                              answer_seconds=0.5, ask_point=world.ask_point, point_limiter=actions.RateLimiter(Clock()),
+                              slots=lambda instance: world.slots if instance == "inst2" else {})
     world.service = service
     return service
 
@@ -276,6 +279,73 @@ def test_the_table_says_whether_the_mission_sends_a_feed(client, service):
 def test_the_known_entries_read_a_detected_by_side():
     units = [ground("A", "red", True, False), ground("B", "red", False, True), {"side": "red", "detected": True}]
     assert [u.get("name") for u in reader._known(units, "blue")] == ["A", None]
+
+
+# ------------------------------------------------------------------------------ the sides of the slots
+
+
+ZIP, BOB = "a" * 32, "b" * 32
+
+
+def test_the_slots_give_the_side_of_each_player_by_ucid_when_asked(client, world):
+    # GIVEN a pilot in a blue slot and one in a red slot, and no lease
+    world.slots = {ZIP: "blue", BOB: "red"}
+
+    # WHEN the website asks for the slots with the live table
+    body = get_live(client, view="advanced", slots="true").json()
+
+    # THEN
+    assert body["slots"] == {ZIP: "blue", BOB: "red"} and body["side"] == "blue"
+
+
+def test_a_slot_change_shows_at_the_next_read(client, world):
+    world.slots = {ZIP: "blue"}
+    assert get_live(client, slots="true").json()["slots"] == {ZIP: "blue"}
+    world.slots = {ZIP: "red"}
+    assert get_live(client, slots="true").json()["slots"] == {ZIP: "red"}
+    world.slots = {}
+    assert get_live(client, slots="true").json()["slots"] == {}
+
+
+def test_no_ucid_leaves_unless_asked(client, world, service):
+    # a website that does not know the slots hands the whole answer to the browser
+    world.slots = {ZIP: "blue"}
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    for params in ({}, {"view": "advanced"}, {"slots": "false"}):
+        r = get_live(client, **params)
+        assert "slots" not in r.json() and ZIP not in r.text
+
+
+def test_a_campaign_gives_no_slot_side(client, world, service):
+    # its map follows its players' side, whatever slot a player holds; by its key or by its server
+    world.slots = {ZIP: "blue"}
+    service.feed.on_players("inst2", {"players": [], "side": "red"})
+    body = get_live(client, slots="true").json()
+    assert body["side"] == "red" and body["slots"] == {}
+    by_key = client.get("/serverapi/campaign/live", params={"key": f"inst1@{GOOD}", "slots": "true"}, headers=HEAD)
+    assert by_key.status_code == 200 and by_key.json().get("slots", {}) == {}
+
+
+class Player:
+    def __init__(self, ucid, side, slot=12, unit_type="F-16C_50"):
+        self.ucid, self.slot, self.unit_type = ucid, slot, unit_type
+        self.side = types.SimpleNamespace(name=side)
+
+
+@pytest.mark.parametrize(("player", "side"), [
+    (Player(ZIP, "BLUE"), "blue"),
+    (Player(ZIP, "RED"), "red"),
+    (Player(ZIP, "NEUTRAL"), None),
+    (Player(ZIP, "UNKNOWN"), None),
+    # a side picked and no slot yet, or back to the spectators (``onPlayerChangeCoalition``, ``change_slot``)
+    (Player(ZIP, "RED", slot=-1, unit_type="?"), None),
+    # a Combined Arms slot has no unit: the hook gives it the slot -1 and its own type
+    (Player(ZIP, "RED", slot=-1, unit_type="artillery_commander"), "red"),
+    (Player(ZIP, "BLUE", slot=-1, unit_type="forward_observer"), "blue"),
+])
+def test_the_side_is_the_slot_held_s(player, side):
+    assert slots.by_ucid([player]) == ({ZIP: side} if side else {})
 
 
 # ------------------------------------------------------------------------------ the actions and the point
