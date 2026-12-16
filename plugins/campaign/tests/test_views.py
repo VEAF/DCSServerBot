@@ -189,8 +189,8 @@ def test_advanced_drops_undetected_red_units_and_keeps_the_tag():
 
 def aircraft(group, detected):
     return {"side": "red", "kind": "aircraft", "type": "MiG-29A", "role": "fighter", "group": group, "lat": 36.4,
-            "lon": 37.1, "mgrs": "37SBV1234", "altitude": 7000, "heading": 270, "speed": 250, "detected": detected,
-            "secret": 1}
+            "lon": 37.1, "mgrs": "37SBV1234", "altitude": 7000, "pressure_altitude": 7150, "heading": 270, "speed": 250,
+            "detected": detected, "secret": 1}
 
 
 def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_in_public():
@@ -201,8 +201,20 @@ def test_enemy_aircraft_are_all_in_full_the_detected_ones_in_advanced_and_none_i
     assert groups(out)[-1] == "CAP seen" and "CAP hidden" not in groups(out)
     seen = out[-1]
     assert (seen["altitude"], seen["heading"], seen["speed"], seen["kind"]) == (7000, 270, 250, "aircraft")
+    assert seen["pressure_altitude"] == 7150  # VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 06, the website's flight level
     assert seen["detected"] is True and "secret" not in seen
     assert "units" not in reader.public_view(block)
+
+
+@pytest.mark.parametrize("view", ["public", "advanced", "full"])
+def test_the_pressure_altitude_leaves_wherever_an_aircraft_s_altitude_does(view):
+    # VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 06: the players' aircraft, the tankers and the AWACS
+    block = new_block()
+    block["players"] = [{"playerName": "Zip", "coalition": "blue", "altitude": 3000, "pressure_altitude": 3090.4}]
+    block["support"] = [{"name": "Arco", "side": "blue", "alive": True, "altitude": 7620, "pressure_altitude": 7700.5}]
+    out = reader.view_of(block, view)
+    assert (out["players"][0]["altitude"], out["players"][0]["pressure_altitude"]) == (3000, 3090.4)
+    assert (out["support"][0]["altitude"], out["support"][0]["pressure_altitude"]) == (7620, 7700.5)
 
 
 def loss(side, group, detected, **extra):
