@@ -322,7 +322,7 @@ PUBLIC_SIDE_KEYS = ("resources", "stock", "credits", "air")
 PUBLIC_MISSION_KEYS = ("id", "title", "description", "kind", "zone", "reward", "by", "ends")
 #: A pilot's figures in the ranking (``playerStats``, by player name): his credits, then what he destroyed, lost and
 #: delivered. Numbers only.
-PUBLIC_STAT_KEYS = ("Points", "Air", "Helo", "SAM", "Ground Units", "Infantry", "Structure", "Ship", "Deaths",
+PUBLIC_STAT_KEYS = ("Points", "Air", "Helo", "SAM", "Ground Units", "Infantry", "Structure", "Deaths",
                     "Warehouse delivery")
 #: A pilot on the ground that the CSAR waits for: VMCT lists the players' side's only.
 PUBLIC_EJECTED_KEYS = ("playerName", "latitude", "longitude", "altitude", "elevation", "lostCredits")
