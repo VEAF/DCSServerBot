@@ -10,8 +10,9 @@ sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded 
   default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
   pass is complete when its ``last`` batch arrives, and only complete passes are served;
-- ``campaignLiveAirfields``: ``{time, airfields}``, ``{id, name, side}`` per airfield, when a lease opens or is renewed
-  and when one changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK);
+- ``campaignLiveAirfields``: ``{time, airfields, bullseye}``, ``{id, name, side}`` per airfield, when a lease opens or is
+  renewed and when one changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK), with each side's bullseye outside a campaign
+  (VMCT FEAT-SITAC-LIVE-GAPS);
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
 
 Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.
@@ -58,6 +59,9 @@ class _Feed:
     #: the airfields and their sides (``campaignLiveAirfields``), None until the mission sends them: an older VMCT never
     #: does, and the website then draws them with no side
     airfields: list[Any] | None = None
+    #: each side's bullseye outside a campaign (``bullseye`` of ``campaignLiveAirfields``), by side; empty when the mission
+    #: sends none: a campaign (its save has it) or an older VMCT
+    bullseye: dict[str, dict[str, float]] = field(default_factory=dict)
     #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
     #: both sides play
     side: str | None = None
@@ -71,6 +75,18 @@ def lease_seconds(value: Any) -> int:
     except (TypeError, ValueError):
         return DEFAULT_LEASE_SECONDS
     return max(1, min(seconds, MAX_LEASE_SECONDS))
+
+
+def read_bullseye(value: Any) -> dict[str, dict[str, float]]:
+    """Each side's bullseye, ``{latitude, longitude}`` by side, from the mission's table; a side whose place is no pair of
+    numbers is left out."""
+    out: dict[str, dict[str, float]] = {}
+    for side in ("blue", "red"):
+        place = value.get(side) if isinstance(value, dict) else None
+        pair = [place.get("latitude"), place.get("longitude")] if isinstance(place, dict) else []
+        if pair and all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in pair):
+            out[side] = {"latitude": pair[0], "longitude": pair[1]}
+    return out
 
 
 class LiveFeed:
@@ -118,11 +134,12 @@ class LiveFeed:
         feed.players_at = self._clock()
 
     def on_airfields(self, instance: str, data: dict[str, Any]) -> None:
-        """A ``campaignLiveAirfields`` table arrived: the map's airfields, ``{id, name, side}`` each."""
+        """A ``campaignLiveAirfields`` table arrived: the map's airfields, ``{id, name, side}`` each, and the bullseyes."""
         airfields = data.get("airfields")
+        feed = self._feed(instance)
         # an empty Lua table arrives as an object
-        self._feed(instance).airfields = [a for a in airfields if isinstance(a, dict)] \
-            if isinstance(airfields, list) else []
+        feed.airfields = [a for a in airfields if isinstance(a, dict)] if isinstance(airfields, list) else []
+        feed.bullseye = read_bullseye(data.get("bullseye"))
 
     def on_units(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLiveUnits`` batch arrived: added to its pass, and the pass served once its last batch is in.
@@ -157,7 +174,8 @@ class LiveFeed:
         """What the live route serves: the lease left, the last players and the last complete pass of units, each
         with its age; empty lists when no lease runs, or for a table older than the lease.  ``refresh`` counts the
         captures pushed since the mission loaded, so the website reads the sitac again when it moves (a new mission
-        counts from 0 again: a client compares with ``!=``, never ``>``)."""
+        counts from 0 again: a client compares with ``!=``, never ``>``).  ``bullseye`` is there only when the mission
+        sent one."""
         feed = self._feeds.get(instance) or _Feed()
         now = self._clock()
         leased = self._leased(feed, now)
@@ -179,6 +197,7 @@ class LiveFeed:
             "units_age_seconds": age(feed.units_at) if units_fresh else None,
             "units_pass": feed.units_pass if units_fresh else None,
             "airfields": feed.airfields if leased else None,
+            **({"bullseye": feed.bullseye} if leased and feed.bullseye else {}),
             "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
             "started": feed.started if feed.started is not None else feed.loaded_at,
             "received": feed.received,

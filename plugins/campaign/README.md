@@ -117,7 +117,7 @@ Any VMCT mission sends the feed, a campaign or not (an Open Training, an operati
    - Outside a campaign, the units are both sides' ground units and ships of the activated groups, each with `detected = {blue, red}` (whether that side's radars see it, its own side always true), and every pilot carries his `fuel` and `weapons`; the bot cuts them for the side asked (below).
 4. With no renewal, the mission stops by itself when the lease runs out; a page closed or hidden costs the server nothing after a minute.
 
-   - `campaignLiveAirfields` `{time, airfields}`: each airfield of the map, `{id, name, side}` (`id` DCS's airdrome id, `side` `blue`, `red` or `neutral`), when a lease opens or is renewed and when an airfield changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK).
+   - `campaignLiveAirfields` `{time, airfields, bullseye}`: each airfield of the map, `{id, name, side}` (`id` DCS's airdrome id, `side` `blue`, `red` or `neutral`), when a lease opens or is renewed and when an airfield changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK); and, outside a campaign, `bullseye`, `{blue, red}` with `{latitude, longitude}` each, a side with none left out (VMCT FEAT-SITAC-LIVE-GAPS).
 
 At each capture, the mission pushes `campaignRefresh` `{time, captures}` once the save that holds it is written, lease or not.
 The plugin reads the instance's campaigns at once, so the next `/campaign/sitac` finds the new state parsed, and counts the push in the live route's `refresh`.
@@ -138,10 +138,11 @@ Answer: `{key, lease_seconds}`, or `{key: null, server, lease_seconds}`.
 
 ### `GET /campaign/live`
 Parameters: the campaign or the server, as above, `view`: `full` (the default) or `advanced` (`public` is a 422), and `side`: `blue` (the default) or `red`, the side a server's table is cut for (a campaign's is its players' side, read from its save, or said by its mission when it is asked by server; any other value is a 422), and `slots` (`true` or `false`, the default).
-Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, airfields, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server).
+Answer: `{key, view, side, lease_seconds_left, players, aircraft, weapons, players_age_seconds, units, units_age_seconds, units_pass, airfields, refresh: {seq, age_seconds, captures}, started, received}` (and `server`, asked by server, and `bullseye`, when the mission sent one).
 `started` is the real time the mission run started, as the mission says, else when the bot saw it load; the website keys its contact cards on it.
 `received` says whether the mission sent a feed since it loaded: a mission without VMCT's `veafLive` never does.
 `airfields` is `null` until the mission sends them, and with no lease: a mission built before VMCT FEAT-SITAC-LIVE-FEEDBACK never does.
+`bullseye` is `{blue, red}`, `{latitude, longitude}` each: both in `full`, the reader's side's alone in `advanced`. The key is absent with no lease, for a campaign (its `sitac` block has it), and for a mission built before VMCT FEAT-SITAC-LIVE-GAPS.
 `players`, `aircraft`, `weapons` and `units` are empty (and their ages `null`) when no lease runs, or for a table older than the lease; `lease_seconds_left` is 0 with no lease.
 `slots=true` adds `slots`, `{<ucid>: "blue" | "red"}`: the side of the slot each player connected to the server holds now (VMCT FEAT-SITAC-PILOT-SIDE-BY-SLOT).
 A spectator, a player who picked a side and no slot yet, and a player who left are not in it; a Combined Arms slot counts.
@@ -163,7 +164,8 @@ The `advanced` live tables are cut as the `advanced` view is, before they leave 
 | `aircraft` | the players' side ones and the enemy ones with `detected = true`, with the advanced unit keys plus `name` |
 | `units` | the same rule and keys as `aircraft` |
 | `airfields` | those the side holds (VMCT FEAT-SITAC-ATC-OWN-SIDE) |
-| `weapons` | those fired by the side the view is cut for (David, 2026-12-16), with `id`, `type`, `name`, `category`, `shooter`, `shooterType`, `side`, `count`, `latitude`, `longitude`, `altitude`, `heading`, `speed`; never an enemy one, even aimed at the reader, nor one without a side: it would give away what he cannot see. Only a campaign's mission sends weapons. Where they ended (`impacts`) stays the game master's |
+| `bullseye` | the one of the side the view is cut for, alone (VMCT FEAT-SITAC-LIVE-GAPS) |
+| `weapons` | those fired by the side the view is cut for (David, 2026-12-16), with `id`, `type`, `name`, `category`, `shooter`, `shooterType`, `side`, `count`, `latitude`, `longitude`, `altitude`, `heading`, `speed`; never an enemy one, even aimed at the reader, nor one without a side: it would give away what he cannot see. Outside a campaign, a mission built before VMCT FEAT-SITAC-LIVE-GAPS sends none. Where they ended (`impacts`) stays the game master's |
 
 **No enemy name leaves the `advanced` view**, of the live tables or of the save (VMCT FEAT-SITAC-LIVE-FEEDBACK): the name a mission maker gave a group (« SA-6 nord ») tells what no radar sees.
 An enemy unit, aircraft or loss has no `group` but a `group_id`, and its `name` is replaced, as an enemy pilot's unit name is: both are neutral (`enemy-` and 12 characters), the same from a read to the next, and drawn anew when the bot starts.

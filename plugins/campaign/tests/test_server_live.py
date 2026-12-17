@@ -282,6 +282,71 @@ def test_the_known_entries_read_a_detected_by_side():
     assert [u.get("name") for u in reader._known(units, "blue")] == ["A", None]
 
 
+# ------------------------------------------------------------------------------ the bullseye (VMCT FEAT-SITAC-LIVE-GAPS)
+
+
+BULLSEYE = {"blue": {"latitude": 42.5, "longitude": 41.2}, "red": {"latitude": 41.9, "longitude": 41.3}}
+
+
+def lease_and_bullseye(client, service, bullseye):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    service.feed.on_airfields("inst2", {"airfields": [], "bullseye": bullseye})
+
+
+@pytest.mark.parametrize("side, other", [("blue", "red"), ("red", "blue")])
+def test_a_reader_gets_his_sides_bullseye_and_never_the_others(client, service, side, other):
+    lease_and_bullseye(client, service, BULLSEYE)
+    r = get_live(client, view="advanced", side=side)
+    assert r.json()["bullseye"] == {side: BULLSEYE[side]}
+    assert str(BULLSEYE[other]["latitude"]) not in r.text
+
+
+def test_the_game_master_gets_both_bullseyes_whatever_the_side(client, service):
+    lease_and_bullseye(client, service, BULLSEYE)
+    for side in ("blue", "red"):
+        assert get_live(client, side=side).json()["bullseye"] == BULLSEYE
+
+
+def test_a_mission_that_sends_no_bullseye_answers_as_before(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    service.feed.on_airfields("inst2", {"airfields": [{"id": 1, "name": "Batumi", "side": "blue"}]})
+    for view in ("full", "advanced"):
+        assert "bullseye" not in get_live(client, view=view).json()
+
+
+def test_a_side_without_a_bullseye_gets_none_not_the_others(client, service):
+    lease_and_bullseye(client, service, {"red": BULLSEYE["red"]})
+    r = get_live(client, view="advanced", side="blue")
+    assert "bullseye" not in r.json() and "41.9" not in r.text
+
+
+def test_no_lease_no_bullseye(client, service, clock):
+    lease_and_bullseye(client, service, BULLSEYE)
+    clock.now += 1000
+    assert "bullseye" not in get_live(client).json()
+
+
+@pytest.mark.parametrize("odd", ["junk", [], {}, {"blue": "here"}, {"blue": {"latitude": "42", "longitude": 41}},
+                                 {"blue": {"latitude": True, "longitude": 41}}, {"green": {"latitude": 1, "longitude": 2}}])
+def test_an_odd_bullseye_is_none(client, service, odd):
+    lease_and_bullseye(client, service, odd)
+    assert "bullseye" not in get_live(client).json()
+
+
+def test_a_bullseye_leaves_with_its_place_alone(client, service):
+    lease_and_bullseye(client, service, {"blue": {**BULLSEYE["blue"], "secret": 1}})
+    assert get_live(client).json()["bullseye"] == {"blue": BULLSEYE["blue"]}
+
+
+def test_a_weapon_without_a_side_stays_in_the_bot(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"players": [], "weapons": [{"name": "AIM-120C", "side": "blue"}, {"name": "KAB-500"}]})
+    assert [w["name"] for w in get_live(client, view="advanced", side="blue").json()["weapons"]] == ["AIM-120C"]
+    assert get_live(client, view="advanced", side="red").json()["weapons"] == []
+
+
 # ------------------------------------------------------------------------------ the sides of the slots
 
 

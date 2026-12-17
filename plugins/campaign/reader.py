@@ -690,11 +690,14 @@ def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     and weapons, ``_live_players``), and the aircraft and ground units an
     advanced pilot knows (``_known``, ``own`` the players' side), whitelisted, the enemy's names taken away
     (``_without_enemy_names``), and the airfields ``own`` holds, and the weapons in flight ``own`` fired
-    (``_own_shots``).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
+    (``_own_shots``), and ``own``'s bullseye alone (VMCT FEAT-SITAC-LIVE-GAPS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
     tables = {**tables, "aircraft": with_detected_for(tables.get("aircraft"), own),
               "units": with_detected_for(tables.get("units"), own)}
     if view == "full":
         return tables
+    bullseye = tables.pop("bullseye", None)
+    if isinstance(bullseye, dict) and own in bullseye:
+        tables["bullseye"] = {own: bullseye[own]}
     return {**tables,
             "players": _live_players(tables.get("players"), own),
             "aircraft": _live_units(tables.get("aircraft"), own),
