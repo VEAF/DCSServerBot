@@ -230,7 +230,10 @@ class FakeServer:
 
 def make_listener():
     listener = object.__new__(SrsGatewayListener)
-    listener.plugin = types.SimpleNamespace(presets=PresetStore(Clock()))
+    async def no_clock(_server):
+        pass
+
+    listener.plugin = types.SimpleNamespace(presets=PresetStore(Clock()), request_clock=no_clock)
     listener.log = logging.getLogger("test.srsgateway.presets")
     return listener
 

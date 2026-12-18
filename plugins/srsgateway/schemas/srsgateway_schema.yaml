@@ -22,7 +22,7 @@ schema;element_schema:
       type: str
       nullable: false
       range: {min: 1}
-      desc: Base URL of the SRS gateway; /say and /play are added to it.
+      desc: Base URL of the SRS gateway; /say, /play, /transponders and /recordings/clock are added to it.
       example: "https://srs-gateway.example.org"
     api_key:
       type: str

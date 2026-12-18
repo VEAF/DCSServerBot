@@ -10,7 +10,12 @@ The plugin is built without a bot (``__init__`` skipped); the gateway is a small
 * an invalid message, a file outside the allowed folders, a gateway error (4xx, 5xx), a gateway that
   does not answer in time or cannot be reached: logged once and dropped, no second try, no exception;
 * submit() returns at once, and drops new messages beyond the pending limit;
-* the key never reaches the log.
+* the key never reaches the log;
+* the mission time goes to PUT /recordings/clock for a server with a gateway only, one request at a time per
+  SRS port (the newest waiting report wins, moved forward by its wait unless paused); a refusal or an
+  unreachable gateway is a warning once, then debug until the gateway takes a report again;
+* the listener reports the getMissionUpdate of a running or paused mission only, and asks DCS for one at start,
+  pause and resume.
 """
 from __future__ import annotations
 
@@ -37,6 +42,9 @@ class FakeGateway:
         self.transponders: dict = {"srs_port": 5012, "reception": True, "connected": True, "transponders": []}
         self.status = 202
         self.delay = 0.0
+        #: what PUT /recordings/clock answers, and how long it waits
+        self.clock_status = 200
+        self.clock_delay = 0.0
         self.runner: web.AppRunner | None = None
         self.url = ""
 
@@ -67,11 +75,21 @@ class FakeGateway:
             return web.json_response({"detail": "nope"}, status=self.status)
         return web.json_response(self.transponders)
 
+    async def _clock(self, request: web.Request) -> web.Response:
+        self.requests.append({"path": request.path, "method": request.method,
+                              "key": request.headers.get("X-API-Key"), "json": await request.json()})
+        if self.clock_delay:
+            await asyncio.sleep(self.clock_delay)
+        if self.clock_status != 200:
+            return web.json_response({"detail": "nope"}, status=self.clock_status)
+        return web.json_response({"srs_port": 5012, "recording": True})
+
     async def start(self):
         app = web.Application()
         app.router.add_post("/say", self._handle)
         app.router.add_post("/play", self._handle)
         app.router.add_get("/transponders", self._transponders)
+        app.router.add_put("/recordings/clock", self._clock)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
@@ -99,6 +117,9 @@ def make_plugin(config):
     plugin._tasks = set()
     plugin._transponders = {}
     plugin._transponders_failing = set()
+    plugin._clock_pending = {}
+    plugin._clock_failing = set()
+    plugin._clock_sending = set()
     plugin.get_config = lambda *a, **k: config
     return plugin
 
@@ -452,3 +473,234 @@ def test_an_unreadable_answer_gives_none(answer):
 def test_transponders_without_configuration_give_none(config):
     plugin = make_plugin(config)
     assert asyncio.run(plugin.transponders(SERVER)) is None
+
+
+# ----------------------------------------------------------------- mission clock (FEAT-RADIO-RECORDING-REPLAY D8)
+
+async def _report(plugin, *reports):
+    """Report each (mission time, paused), then wait for every request to end."""
+    for mission_time, paused in reports:
+        plugin.report_clock(SERVER, mission_time, paused)
+    while plugin._tasks:
+        await asyncio.gather(*plugin._tasks)
+    if plugin._session:
+        await plugin._session.close()
+
+
+def test_the_mission_time_goes_to_the_recordings_clock_with_the_key():
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url + "/", "api_key": KEY})
+        await _report(plugin, (3725.4, False))
+        return gateway.requests
+
+    [request] = run(body)
+    assert request == {"path": "/recordings/clock", "method": "PUT", "key": KEY,
+                       "json": {"srs_port": 5012, "mission_time_s": pytest.approx(3725.4, abs=0.1),
+                                "paused": False}}
+
+
+def test_a_paused_mission_time_is_sent_as_it_is():
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        await _report(plugin, (120, 1))
+        return gateway.requests
+
+    [request] = run(body)
+    assert request["json"] == {"srs_port": 5012, "mission_time_s": 120.0, "paused": True}
+
+
+def test_report_clock_returns_at_once():
+    async def body(gateway):
+        gateway.clock_delay = 0.3
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        plugin.report_clock(SERVER, 10.0, False)
+        assert loop.time() - start < 0.1
+        await _report(plugin)
+        return gateway.requests
+
+    assert len(run(body)) == 1
+
+
+def test_one_request_at_a_time_per_port_and_the_newest_waiting_report_wins():
+    # GIVEN a gateway that takes 0.3 s to answer
+    async def body(gateway):
+        gateway.clock_delay = 0.3
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        # WHEN three reports arrive while the first is on its way
+        plugin.report_clock(SERVER, 100.0, False)
+        await asyncio.sleep(0.05)
+        plugin.report_clock(SERVER, 200.0, False)
+        plugin.report_clock(SERVER, 300.0, True)
+        await _report(plugin)
+        return gateway.requests
+
+    # THEN the second is replaced by the third, which is sent after the first: a pause is never overtaken
+    assert [(r["json"]["mission_time_s"], r["json"]["paused"]) for r in run(body)] == [
+        (pytest.approx(100.0, abs=0.1), False), (300.0, True)]
+
+
+def test_a_report_that_waited_is_moved_forward_unless_paused():
+    async def body(gateway):
+        gateway.clock_delay = 0.4
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        plugin.report_clock(SERVER, 100.0, False)
+        await asyncio.sleep(0.05)
+        plugin.report_clock(SERVER, 200.0, False)
+        await _report(plugin)
+        return gateway.requests
+
+    second = run(body)[1]["json"]["mission_time_s"]
+    assert 200.3 <= second <= 201.0
+
+
+@pytest.mark.parametrize("config", [{"url": ""}, {"api_key": None}, {"enabled": False}])
+def test_no_gateway_no_clock(config):
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY} | config)
+        await _report(plugin, (10.0, False))
+        return gateway.requests
+
+    assert run(body) == []
+
+
+def test_no_srs_port_no_clock():
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        plugin.report_clock(make_server(), 10.0, False)
+        assert not plugin._tasks
+        return gateway.requests
+
+    assert run(body) == []
+
+
+@pytest.mark.parametrize("mission_time", [None, "12", -1, float("nan"), float("inf"), True])
+def test_an_unreadable_mission_time_is_not_sent(mission_time):
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        await _report(plugin, (mission_time, False))
+        return gateway.requests
+
+    assert run(body) == []
+
+
+def test_a_failing_gateway_is_a_warning_once_then_debug_until_it_takes_a_report(caplog):
+    caplog.set_level(logging.DEBUG, logger="test.srsgateway")
+
+    async def body(gateway):
+        plugin = make_plugin({"url": gateway.url, "api_key": KEY})
+        gateway.clock_status = 404
+        await _report(plugin, (1.0, False))
+        plugin._session = None
+        await _report(plugin, (2.0, False))
+        gateway.clock_status = 200
+        plugin._session = None
+        await _report(plugin, (3.0, False))
+
+    run(body)
+    levels = [(r.levelno, r.getMessage()) for r in caplog.records if "mission time" in r.getMessage()]
+    assert [lvl for lvl, msg in levels if "not sent" in msg] == [logging.WARNING, logging.DEBUG]
+    assert any(lvl == logging.INFO and "again" in msg for lvl, msg in levels)
+    assert "HTTP 404" in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_an_unreachable_gateway_does_not_escape(caplog):
+    async def main():
+        gateway = FakeGateway()
+        await gateway.start()
+        url = gateway.url
+        await gateway.stop()
+        plugin = make_plugin({"url": url, "api_key": KEY})
+        await _report(plugin, (1.0, False))
+        return plugin
+
+    plugin = asyncio.run(main())
+    assert "unreachable" in caplog.text
+    assert not plugin._clock_sending
+
+
+def test_an_unexpected_error_in_the_clock_does_not_escape(monkeypatch, caplog):
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    async def main():
+        plugin = make_plugin({"url": "http://x", "api_key": KEY})
+        monkeypatch.setattr(plugin, "send_clock", boom)
+        await _report(plugin, (1.0, False))
+        return plugin
+
+    plugin = asyncio.run(main())
+    assert "boom" in caplog.text
+    assert not plugin._clock_sending and not plugin._clock_pending
+
+
+class DcsServer:
+    """SERVER, plus what the plugin asks DCS for."""
+
+    def __init__(self, fail=False):
+        self.name, self.extensions, self.instance = SERVER.name, SERVER.extensions, SERVER.instance
+        self.sent: list[dict] = []
+        self.fail = fail
+
+    async def send_to_dcs(self, message):
+        if self.fail:
+            raise ConnectionError("DCS gone")
+        self.sent.append(message)
+
+
+@pytest.mark.parametrize("config, asked", [({"url": "http://x", "api_key": KEY}, True), ({"api_key": KEY}, False)])
+def test_request_clock_asks_dcs_only_for_a_server_with_a_gateway(config, asked):
+    server = DcsServer()
+    asyncio.run(make_plugin(config).request_clock(server))
+    assert server.sent == ([{"command": "getMissionUpdate"}] if asked else [])
+
+
+def test_request_clock_never_raises():
+    asyncio.run(make_plugin({"url": "http://x", "api_key": KEY}).request_clock(DcsServer(fail=True)))
+
+
+def _listener():
+    from plugins.srsgateway.listener import SrsGatewayListener
+
+    calls = []
+
+    async def request_clock(server):
+        calls.append(("ask", server.name))
+
+    listener = object.__new__(SrsGatewayListener)
+    listener.plugin = types.SimpleNamespace(
+        request_clock=request_clock, report_clock=lambda server, t, p: calls.append(("report", t, p)),
+        presets=types.SimpleNamespace(clear=lambda _name: None))
+    listener.log = logging.getLogger("test.srsgateway")
+    return listener, calls
+
+
+@pytest.mark.parametrize("status, reported", [
+    ("RUNNING", True), ("PAUSED", True), ("STOPPED", False), ("LOADING", False)])
+def test_the_listener_reports_the_mission_update_of_a_running_or_paused_mission(status, reported):
+    from core import Status
+    from plugins.srsgateway.listener import SrsGatewayListener
+
+    listener, calls = _listener()
+    server = types.SimpleNamespace(name=SERVER.name, status=getattr(Status, status))
+    asyncio.run(SrsGatewayListener.__events__["getMissionUpdate"](
+        listener, server, {"command": "getMissionUpdate", "pause": True, "mission_time": 42.5, "real_time": 50}))
+    assert calls == ([("report", 42.5, True)] if reported else [])
+
+
+@pytest.mark.parametrize("name", ["onSimulationPause", "onSimulationResume", "onSimulationStart"])
+def test_the_listener_asks_for_the_mission_time_at_start_pause_and_resume(name, monkeypatch):
+    from plugins.srsgateway import listener as listener_module
+    from plugins.srsgateway.listener import SrsGatewayListener
+
+    monkeypatch.setattr(listener_module.SrsGatewayListener, "_request_presets_later", lambda *_a: asyncio.sleep(0))
+    listener, calls = _listener()
+
+    async def body():
+        await SrsGatewayListener.__events__[name](listener, SERVER, {})
+        await asyncio.sleep(0)
+
+    asyncio.run(body())
+    assert calls == [("ask", SERVER.name)]

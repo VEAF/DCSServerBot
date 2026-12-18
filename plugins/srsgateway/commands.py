@@ -3,6 +3,7 @@ import asyncio
 import certifi
 import json
 import logging
+import math
 import ssl
 import time
 
@@ -36,6 +37,8 @@ TRANSPONDERS_CACHE_SECONDS = 1.0
 TRANSPONDERS_RETRY_SECONDS = 30.0
 #: the most the live route waits for the gateway's transponders (``transponders_timeout`` in the yaml)
 DEFAULT_TRANSPONDERS_TIMEOUT = 2.0
+#: the most a mission clock report waits for the gateway: the next one comes a minute later at most
+CLOCK_TIMEOUT = 5.0
 
 
 class SrsGateway(Plugin[SrsGatewayListener]):
@@ -53,6 +56,13 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         self._transponders: dict[int, tuple[float, list[dict] | None]] = {}
         #: the SRS ports whose transponders could not be read, logged once until the gateway answers again
         self._transponders_failing: set[int] = set()
+        #: by SRS port, the mission clock report waiting to be sent (mission time, paused, when read): one at a time
+        #: per port, the newest wins
+        self._clock_pending: dict[int, tuple[float, bool, float]] = {}
+        #: the SRS ports whose clock report the gateway refused or did not get, logged once until it takes one again
+        self._clock_failing: set[int] = set()
+        #: the SRS ports whose clock reports are being sent by a task right now
+        self._clock_sending: set[int] = set()
         #: the radio channels of each instance's mission, in memory only
         self.presets = PresetStore()
         self.app: FastAPI | None = None
@@ -84,6 +94,17 @@ class SrsGateway(Plugin[SrsGatewayListener]):
                 return int(port)
         port = (server.instance.extensions.get('SRS') or {}).get('port')
         return int(port) if port else None
+
+    def gateway(self, server: Server) -> tuple[dict, str, str, int] | None:
+        """(config, base url, key, SRS port) of a server that has a gateway, quietly None for one that has none
+        (no url, no key, switched off, or no SRS port)."""
+        config = self.get_config(server)
+        url = (config.get('url') or '').rstrip('/')
+        key = self.api_key(config)
+        if not url or not key or not config.get('enabled', True):
+            return None
+        port = self.srs_port(server, config)
+        return (config, url, key, port) if port else None
 
     # ------------------------------------------------------------------------------- lifecycle
 
@@ -261,12 +282,10 @@ class SrsGateway(Plugin[SrsGatewayListener]):
         Returns:
             The gateway's list, or None when it cannot tell (not configured, an error, no answer in time).
         """
-        config = self.get_config(server)
-        url = (config.get('url') or '').rstrip('/')
-        key = self.api_key(config)
-        port = self.srs_port(server, config) if url and key and config.get('enabled', True) else None
-        if not port:
+        found_gateway = self.gateway(server)
+        if found_gateway is None:
             return None
+        config, url, key, port = found_gateway
         now = time.monotonic()
         cached = self._transponders.get(port)
         if cached is not None:
@@ -301,6 +320,90 @@ class SrsGateway(Plugin[SrsGatewayListener]):
             self.log.info(f"srsgateway: {server.name}: the gateway answers again with the transponders.")
         self._transponders[port] = (now, found)
         return found
+
+    # --------------------------------------------------------------------------- mission clock
+
+    async def request_clock(self, server: Server) -> None:
+        """Ask DCS for the mission time now (``getMissionUpdate``): its answer reaches ``report_clock`` through the
+        listener. Only for a server with a gateway; never raises."""
+        if self.gateway(server) is None:
+            return
+        try:
+            await server.send_to_dcs({"command": "getMissionUpdate"})
+        except Exception as ex:
+            self.log.debug(f"srsgateway: {server.name}: mission time not asked: {ex}")
+
+    def report_clock(self, server: Server, mission_time: Any, paused: Any) -> None:
+        """Send a server's mission time to the gateway's ``PUT /recordings/clock``, in the background (VMCT
+        FEAT-RADIO-RECORDING-REPLAY, D8): each transmission the gateway records keeps it.
+
+        ``mission_time`` is DCS's model time, seconds since the mission started, stopped while paused. One request at
+        a time per SRS port: a report that arrives while one is on its way replaces any other waiting, and is
+        moved forward by the time it waited, unless paused. Never raises, never waits."""
+        found_gateway = self.gateway(server)
+        if found_gateway is None:
+            return
+        port = found_gateway[3]
+        if isinstance(mission_time, bool) or not isinstance(mission_time, (int, float)) \
+                or not math.isfinite(mission_time) or mission_time < 0:
+            self.log.debug(f"srsgateway: {server.name}: mission time {mission_time!r} not sent.")
+            return
+        self._clock_pending[port] = (float(mission_time), bool(paused), time.monotonic())
+        if port in self._clock_sending:
+            return
+        self._clock_sending.add(port)
+        task = asyncio.create_task(self._flush_clock(server, port))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _flush_clock(self, server: Server, port: int) -> None:
+        try:
+            while port in self._clock_pending:
+                async with self._semaphore:
+                    mission_time, paused, read_at = self._clock_pending.pop(port)
+                    if not paused:
+                        mission_time += max(0.0, time.monotonic() - read_at)
+                    await self.send_clock(server, port, mission_time, paused)
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            self.log.exception(f"srsgateway: {server.name}: mission time report failed: {ex}")
+        finally:
+            self._clock_sending.discard(port)
+
+    async def send_clock(self, server: Server, port: int, mission_time: float, paused: bool) -> bool:
+        """One ``PUT /recordings/clock``. A gateway that refuses it or cannot be reached is logged once, as a warning,
+        until it takes a report again. True when the gateway took it."""
+        found_gateway = self.gateway(server)
+        if found_gateway is None:
+            return False
+        _, url, key, _ = found_gateway
+        body = {'srs_port': port, 'mission_time_s': round(mission_time, 3), 'paused': paused}
+        timeout = aiohttp.ClientTimeout(total=CLOCK_TIMEOUT)
+        problem = None
+        try:
+            async with self.session.put(f"{url}/recordings/clock", json=body, headers={'X-API-Key': key},
+                                        timeout=timeout) as response:
+                if response.status != 200:
+                    problem = f"HTTP {response.status}: {await self._detail(response)}"
+                else:
+                    self.log.debug(f"srsgateway: {server.name}: mission time {body['mission_time_s']} s"
+                                   f"{' (paused)' if paused else ''} sent: {await self._detail(response)}")
+        except asyncio.TimeoutError:
+            problem = f"no answer within {timeout.total}s"
+        except aiohttp.ClientError as ex:
+            problem = f"gateway unreachable: {ex}"
+        if problem is not None:
+            if port not in self._clock_failing:
+                self._clock_failing.add(port)
+                self.log.warning(f"srsgateway: {server.name}: mission time not sent, {problem}")
+            else:
+                self.log.debug(f"srsgateway: {server.name}: mission time not sent, {problem}")
+            return False
+        if port in self._clock_failing:
+            self._clock_failing.discard(port)
+            self.log.info(f"srsgateway: {server.name}: the gateway takes the mission time again.")
+        return True
 
     @staticmethod
     async def _detail(response: aiohttp.ClientResponse) -> str:
