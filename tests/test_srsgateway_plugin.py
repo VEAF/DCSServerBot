@@ -14,7 +14,8 @@ The plugin is built without a bot (``__init__`` skipped); the gateway is a small
 * the mission time goes to PUT /recordings/clock for a server with a gateway only, one request at a time per
   SRS port (the newest waiting report wins, moved forward by its wait unless paused); a refusal or an
   unreachable gateway is a warning once, then debug until the gateway takes a report again;
-* the listener reports each getMissionUpdate, and asks DCS for one at start, pause and resume.
+* the listener reports the getMissionUpdate of a running or paused mission only, and asks DCS for one at start,
+  pause and resume.
 """
 from __future__ import annotations
 
@@ -676,13 +677,17 @@ def _listener():
     return listener, calls
 
 
-def test_the_listener_reports_each_mission_update():
+@pytest.mark.parametrize("status, reported", [
+    ("RUNNING", True), ("PAUSED", True), ("STOPPED", False), ("LOADING", False)])
+def test_the_listener_reports_the_mission_update_of_a_running_or_paused_mission(status, reported):
+    from core import Status
     from plugins.srsgateway.listener import SrsGatewayListener
 
     listener, calls = _listener()
+    server = types.SimpleNamespace(name=SERVER.name, status=getattr(Status, status))
     asyncio.run(SrsGatewayListener.__events__["getMissionUpdate"](
-        listener, SERVER, {"command": "getMissionUpdate", "pause": True, "mission_time": 42.5, "real_time": 50}))
-    assert calls == [("report", 42.5, True)]
+        listener, server, {"command": "getMissionUpdate", "pause": True, "mission_time": 42.5, "real_time": 50}))
+    assert calls == ([("report", 42.5, True)] if reported else [])
 
 
 @pytest.mark.parametrize("name", ["onSimulationPause", "onSimulationResume", "onSimulationStart"])

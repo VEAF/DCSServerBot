@@ -95,7 +95,7 @@ The mission time is DCS's model time: seconds since the mission started, stopped
 
 1. The bot's monitoring asks every DCS server for its state each minute (`getMissionUpdate`: mission time and pause).
 2. The plugin also asks for it at `onSimulationStart`, `onSimulationPause` and `onSimulationResume`, so a pause or a resume reaches the gateway at once.
-3. For each answer, the plugin sends `PUT /recordings/clock` with the key: `{"srs_port": 5002, "mission_time_s": 3725.4, "paused": false}`.
+3. For each answer from a server whose mission runs or is paused (not stopped, not loading), the plugin sends `PUT /recordings/clock` with the key: `{"srs_port": 5002, "mission_time_s": 3725.4, "paused": false}`.
 4. Between two reports, the gateway moves the mission time forward with the real time, unless paused; a report older than 5 min is no longer believed, and the recording then keeps the real time only.
 
 - Only a server with a gateway sends it: `url`, a key, not `enabled: false`, and an SRS port. Nothing is asked of a server without one.
@@ -103,6 +103,7 @@ The mission time is DCS's model time: seconds since the mission started, stopped
 - A server the gateway does not record still answers 200 (`"recording": false`): nothing to do.
 - A gateway that refuses the report (HTTP other than 200, a gateway older than the route answers 404) or cannot be reached is logged once: `WARNING srsgateway: <server>: mission time not sent, …`. The next failures go to the debug log, until the gateway takes a report again: `INFO … the gateway takes the mission time again.`
 - A mission time that is not a number from 0 up is not sent (debug log).
+- The route has no "no mission" value: for 5 min after a mission stops, the gateway still moves its last report forward, so a transmission in that gap keeps a mission time that no longer means anything.
 
 ## The mission's radio channels
 

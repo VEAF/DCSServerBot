@@ -51,7 +51,9 @@ class SrsGatewayListener(EventListener["SrsGateway"]):
 
     @event(name="getMissionUpdate")
     async def getMissionUpdate(self, server: Server, data: dict) -> None:
-        self.plugin.report_clock(server, data.get('mission_time'), data.get('pause'))
+        # the monitoring also asks a stopped or loading server, whose mission time means nothing
+        if server.status in (Status.RUNNING, Status.PAUSED):
+            self.plugin.report_clock(server, data.get('mission_time'), data.get('pause'))
 
     @event(name="onSimulationPause")
     async def onSimulationPause(self, server: Server, _data: dict) -> None:
