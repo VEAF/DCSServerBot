@@ -15,6 +15,9 @@ class SrsGatewayListener(EventListener["SrsGateway"]):
     """The mission speaks on SRS through dcsbot.sendBotTable({command = "srsSay" | "srsPlay", ...}),
     and publishes its radio channels with {command = "radioPresets", ...} (see ``presets.py``).
 
+    It also gives the gateway each server's mission time (``getMissionUpdate``, which the monitoring asks DCS for
+    every minute; asked again at start, pause and resume), so that the radio recordings keep it.
+
     A server with no instance on this node is ignored for the channels: the route serves the local node's
     instances only."""
 
@@ -46,8 +49,21 @@ class SrsGatewayListener(EventListener["SrsGateway"]):
         if server.instance:
             self.plugin.presets.clear(server.instance.name)
 
+    @event(name="getMissionUpdate")
+    async def getMissionUpdate(self, server: Server, data: dict) -> None:
+        self.plugin.report_clock(server, data.get('mission_time'), data.get('pause'))
+
+    @event(name="onSimulationPause")
+    async def onSimulationPause(self, server: Server, _data: dict) -> None:
+        await self.plugin.request_clock(server)
+
+    @event(name="onSimulationResume")
+    async def onSimulationResume(self, server: Server, _data: dict) -> None:
+        await self.plugin.request_clock(server)
+
     @event(name="onSimulationStart")
     async def onSimulationStart(self, server: Server, _data: dict) -> None:
+        await self.plugin.request_clock(server)
         # The mission sends its list 1 s of mission time after its start, which a paused empty server may never
         # reach; ask again once its scripts have run (a_do_script also runs while the mission is paused)
         if server.instance:
