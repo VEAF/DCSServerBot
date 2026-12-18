@@ -43,7 +43,7 @@ def mission_script(runtime):
 MISSION_WITH_LIVE = """
 calls = {}
 veafLive = {
-  lease = function(seconds) table.insert(calls, 'live.lease ' .. seconds) end,
+  lease = function(seconds, weather) table.insert(calls, 'live.lease ' .. seconds .. ' ' .. tostring(weather)) end,
   websiteAction = function(r) table.insert(calls, 'live.action ' .. r.kind .. ' ' .. tostring(r.side) .. ' ' .. r.text) end,
 }
 veafCampaign = { realtimeLease = function() table.insert(calls, 'campaign.lease') end }
@@ -65,9 +65,9 @@ def run_in_mission(script, mission):
     return [calls[i] for i in range(1, len(calls) + 1)]
 
 
-def lease_script(seconds):
+def lease_script(seconds, **extra):
     runtime = hook()
-    runtime.globals().dcsbot.campaignRealtimeLease(runtime.table_from({"seconds": seconds}))
+    runtime.globals().dcsbot.campaignRealtimeLease(runtime.table_from({"seconds": seconds, **extra}))
     return mission_script(runtime)
 
 
@@ -78,7 +78,19 @@ def action_script(request):
 
 
 def test_the_lease_goes_to_veaf_live():
-    assert run_in_mission(lease_script(45), MISSION_WITH_LIVE) == ["live.lease 45"]
+    assert run_in_mission(lease_script(45), MISSION_WITH_LIVE) == ["live.lease 45 nil"]
+
+
+@pytest.mark.parametrize("weather, said", [(True, "true"), (False, "false")])
+def test_the_lease_says_whether_the_bot_waits_for_the_weather(weather, said):
+    # VMCT FEAT-SITAC-LIVE-WEATHER: the mission sends its weather once, when the bot asks for it
+    assert run_in_mission(lease_script(45, weather=weather), MISSION_WITH_LIVE) == [f"live.lease 45 {said}"]
+
+
+def test_a_mission_of_before_the_weather_takes_the_lease_as_before():
+    older = MISSION_WITH_LIVE.replace("lease = function(seconds, weather) table.insert(calls, 'live.lease ' .. seconds .. ' ' .. tostring(weather)) end",
+                                      "lease = function(seconds) table.insert(calls, 'live.lease ' .. seconds) end")
+    assert run_in_mission(lease_script(45, weather=True), older) == ["live.lease 45"]
 
 
 def test_the_lease_falls_back_on_the_campaign_before_veaf_live():

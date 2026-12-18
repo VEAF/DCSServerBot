@@ -63,6 +63,7 @@ class World:
         self.status = "Running"
         self.config: dict = {"actions": {"per_minute": 5}, "point": {"per_minute": 5}}
         self.leases: list[tuple[str, int]] = []
+        self.weather_asked: list[bool | None] = []
         self.sent: list[tuple[str, dict]] = []
         self.asked: list[tuple[str, float, float]] = []
         self.slots: dict[str, str] = {}
@@ -76,8 +77,9 @@ class World:
             InstanceInfo("inst2", str(self.root / "inst2" / "Missions"), SERVER, self.status, private=True),
         ]
 
-    async def send_lease(self, instance, seconds):
+    async def send_lease(self, instance, seconds, weather_wanted=None):
         self.leases.append((instance, seconds))
+        self.weather_asked.append(weather_wanted)
         return True
 
     async def send_action(self, instance, request):
@@ -455,3 +457,86 @@ def test_a_point_is_asked_by_the_server_on_its_own_map(client, world):
     body = r.json()
     assert body["key"] is None and body["server"] == SERVER and body["mgrs"] == "37T GG 12345 67890"
     assert world.asked == [("inst2", 42.0, 41.0)]
+
+
+# ------------------------------------------------------------------------------ the weather (VMCT FEAT-SITAC-LIVE-WEATHER)
+
+
+MISSION_WEATHER = {"qnh_hpa": 1013, "qnh_inhg": 29.92, "temperature_c": 15, "wind_from_true": 270, "wind_from_mag": 264,
+                   "wind_kt": 12, "wind_mps": 6, "calm": False, "visibility_m": 10000,
+                   "clouds": {"coverage": "BKN", "base_ft": 7500}}
+BATUMI_WEATHER = {"qnh_hpa": 1013, "qnh_inhg": 29.92, "qfe_hpa": 1012, "qfe_inhg": 29.88, "temperature_c": 15,
+                  "wind_from_true": 270, "wind_from_mag": 264, "wind_kt": 12, "wind_mps": 6, "calm": False,
+                  "runway": "31", "clouds": {"coverage": "BKN", "base_ft": 7000}}
+AIRFIELDS = [{"id": 22, "name": "Batumi", "side": "blue"}, {"id": 18, "name": "Kobuleti", "side": "red"}]
+
+
+def lease_and_weather(client, service, weather=None, airfields=None):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    service.feed.on_airfields("inst2", {"airfields": AIRFIELDS})
+    service.feed.on_weather("inst2", {
+        "weather": MISSION_WEATHER if weather is None else weather,
+        "airfields": [{"id": 22, "weather": BATUMI_WEATHER}, {"id": 18, "weather": BATUMI_WEATHER}]
+        if airfields is None else airfields})
+
+
+@pytest.mark.parametrize("view, side", [("full", "blue"), ("full", "red"), ("advanced", "blue"), ("advanced", "red")])
+def test_the_weather_leaves_in_every_view_and_for_both_sides(client, service, view, side):
+    lease_and_weather(client, service)
+    body = get_live(client, view=view, side=side).json()
+    assert body["weather"] == MISSION_WEATHER
+    assert body["airfields_weather"] == [{"id": 22, "weather": BATUMI_WEATHER}, {"id": 18, "weather": BATUMI_WEATHER}]
+
+
+def test_an_enemy_airfields_weather_is_kept_while_its_side_stays_cut(client, service):
+    lease_and_weather(client, service)
+    body = get_live(client, view="advanced", side="blue").json()
+    assert body["airfields"] == [{"id": 22, "name": "Batumi", "side": "blue"}]
+    assert {a["id"] for a in body["airfields_weather"]} == {22, 18}
+
+
+def test_a_key_the_mission_adds_later_stays_home(client, service):
+    lease_and_weather(client, service,
+                      weather={**MISSION_WEATHER, "secret": 1, "clouds": {"coverage": "FEW", "base_ft": 3000, "x": 2}},
+                      airfields=[{"id": 22, "weather": {**BATUMI_WEATHER, "secret": 1}, "name": "Batumi"},
+                                 {"weather": BATUMI_WEATHER}, "junk"])
+    for view in ("full", "advanced"):
+        body = get_live(client, view=view).json()
+        assert "secret" not in str(body["weather"]) and body["weather"]["clouds"] == {"coverage": "FEW", "base_ft": 3000}
+        assert body["airfields_weather"] == [{"id": 22, "weather": BATUMI_WEATHER}]
+
+
+def test_a_mission_that_sends_no_weather_answers_null(client, service):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    feed_ot(service)
+    for view in ("full", "advanced"):
+        body = get_live(client, view=view).json()
+        assert body["weather"] is None and body["airfields_weather"] is None
+
+
+def test_no_lease_no_weather(client, service, clock):
+    lease_and_weather(client, service)
+    clock.now += 1000
+    body = get_live(client).json()
+    assert body["weather"] is None and body["airfields_weather"] is None
+
+
+def test_the_lease_asks_for_the_weather_until_the_bot_has_it(client, service, world):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_weather("inst2", {"weather": MISSION_WEATHER, "airfields": []})
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    assert world.weather_asked == [True, False]
+
+
+def test_a_mission_loaded_again_is_asked_for_its_weather_again(client, service, world):
+    service.feed.on_weather("inst2", {"weather": MISSION_WEATHER, "airfields": []})
+    service.mission_loaded("inst2")
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    assert world.weather_asked == [True]
+
+
+def test_an_odd_weather_message_is_no_weather(client, service):
+    lease_and_weather(client, service, weather="junk", airfields={})
+    body = get_live(client).json()
+    assert body["weather"] is None and body["airfields_weather"] == []

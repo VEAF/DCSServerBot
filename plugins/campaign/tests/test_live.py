@@ -180,7 +180,7 @@ class World:
     def instances(self):
         return [InstanceInfo("inst1", str(self.root / "inst1" / "Missions"), "My Server One", self.status)]
 
-    async def send_lease(self, instance, seconds):
+    async def send_lease(self, instance, seconds, weather_wanted=None):
         self.sent.append((instance, seconds))
         return self.send_ok
 

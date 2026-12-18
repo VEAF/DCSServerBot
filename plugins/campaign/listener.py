@@ -30,6 +30,11 @@ class CampaignListener(EventListener["Campaign"]):
         if server.instance:
             self.plugin.service.feed.on_airfields(server.instance.name, data)
 
+    @event(name="campaignLiveWeather")
+    async def campaignLiveWeather(self, server: Server, data: dict) -> None:
+        if server.instance:
+            self.plugin.service.feed.on_weather(server.instance.name, data)
+
     @event(name="campaignHook")
     async def campaignHook(self, server: Server, data: dict) -> None:
         # the version of ``lua/commands.lua`` this DCS server runs, told with each command of the website

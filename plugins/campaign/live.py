@@ -13,6 +13,8 @@ sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded 
 - ``campaignLiveAirfields``: ``{time, airfields, bullseye}``, ``{id, name, side}`` per airfield, when a lease opens or is
   renewed and when one changes sides (VMCT FEAT-SITAC-LIVE-FEEDBACK), with each side's bullseye outside a campaign
   (VMCT FEAT-SITAC-LIVE-GAPS);
+- ``campaignLiveWeather``: ``{time, weather, airfields}``, the mission's weather and ``{id, weather}`` per airfield,
+  outside a campaign, read once per mission and sent when the lease asks for it (VMCT FEAT-SITAC-LIVE-WEATHER);
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
 
 Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.
@@ -65,6 +67,12 @@ class _Feed:
     #: the players' side, when the mission says one (a campaign's, ``side`` of ``campaignLivePlayers``); None when
     #: both sides play
     side: str | None = None
+    #: the mission's weather at sea level (``weather`` of ``campaignLiveWeather``), None until the mission sends it:
+    #: a campaign (its save has it) or an older VMCT never does
+    weather: dict[str, Any] | None = None
+    #: each airfield's weather, ``{id, weather}`` (``airfields`` of ``campaignLiveWeather``), None until the mission
+    #: sends it
+    airfields_weather: list[Any] | None = None
 
 
 def lease_seconds(value: Any) -> int:
@@ -141,6 +149,21 @@ class LiveFeed:
         feed.airfields = [a for a in airfields if isinstance(a, dict)] if isinstance(airfields, list) else []
         feed.bullseye = read_bullseye(data.get("bullseye"))
 
+    def on_weather(self, instance: str, data: dict[str, Any]) -> None:
+        """A ``campaignLiveWeather`` table arrived: the mission's weather and each airfield's, kept until the mission
+        is loaded again (static weather does not change: the mission sends it once)."""
+        feed = self._feed(instance)
+        weather = data.get("weather")
+        airfields = data.get("airfields")
+        feed.weather = weather if isinstance(weather, dict) else None
+        # an empty Lua table arrives as an object
+        feed.airfields_weather = [a for a in airfields if isinstance(a, dict)] if isinstance(airfields, list) else []
+
+    def has_weather(self, instance: str) -> bool:
+        """Whether the mission of an instance sent its weather since it loaded: the lease asks for it until it did."""
+        feed = self._feeds.get(instance)
+        return feed is not None and feed.airfields_weather is not None
+
     def on_units(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLiveUnits`` batch arrived: added to its pass, and the pass served once its last batch is in.
         A batch of another pass, or the first batch of a pass (a mission started again counts from 1), starts a new
@@ -197,6 +220,8 @@ class LiveFeed:
             "units_age_seconds": age(feed.units_at) if units_fresh else None,
             "units_pass": feed.units_pass if units_fresh else None,
             "airfields": feed.airfields if leased else None,
+            "weather": feed.weather if leased else None,
+            "airfields_weather": feed.airfields_weather if leased else None,
             **({"bullseye": feed.bullseye} if leased and feed.bullseye else {}),
             "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
             "started": feed.started if feed.started is not None else feed.loaded_at,

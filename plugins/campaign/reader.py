@@ -343,6 +343,27 @@ def player_side_of(block: dict[str, Any]) -> str:
     return side if isinstance(side, str) and side in PLAYER_SIDES else DEFAULT_PLAYER_SIDE
 
 
+def _weather_of(weather: Any, keys: tuple[str, ...]) -> dict[str, Any] | None:
+    """A weather record with ``keys`` alone, and its ``clouds`` with ``PUBLIC_CLOUDS_KEYS``; None when it is no record.
+    A key the mission adds later stays in the bot until it is listed."""
+    if not isinstance(weather, dict):
+        return None
+    out = {k: weather[k] for k in keys if k in weather}
+    clouds = weather.get("clouds")
+    if isinstance(clouds, dict):
+        out["clouds"] = {k: clouds[k] for k in PUBLIC_CLOUDS_KEYS if k in clouds}
+    return out
+
+
+def _airfields_weather(airfields: Any) -> list[dict[str, Any]] | None:
+    """Each airfield's weather of the live feed (VMCT FEAT-SITAC-LIVE-WEATHER), ``{id, weather}``, whatever the
+    airfield's side: the weather is no secret.  None when the mission did not send it."""
+    if not isinstance(airfields, list):
+        return None
+    return [{"id": a["id"], "weather": _weather_of(a.get("weather"), PUBLIC_WEATHER_KEYS)}
+            for a in airfields if isinstance(a, dict) and "id" in a and isinstance(a.get("weather"), dict)]
+
+
 def _public_zone(zone: dict[str, Any], own: str) -> dict[str, Any]:
     out = {k: zone[k] for k in PUBLIC_ZONE_KEYS if k in zone}
     assaults = zone.get("assaults")
@@ -352,12 +373,9 @@ def _public_zone(zone: dict[str, Any], own: str) -> dict[str, Any]:
     capture = zone.get("capture")
     if isinstance(capture, dict) and "side" in capture:
         out["capture"] = {"side": capture["side"]}
-    weather = zone.get("weather")
-    if isinstance(weather, dict):
-        out["weather"] = {k: weather[k] for k in PUBLIC_WEATHER_KEYS if k in weather}
-        clouds = weather.get("clouds")
-        if isinstance(clouds, dict):
-            out["weather"]["clouds"] = {k: clouds[k] for k in PUBLIC_CLOUDS_KEYS if k in clouds}
+    weather = _weather_of(zone.get("weather"), PUBLIC_WEATHER_KEYS)
+    if weather is not None:
+        out["weather"] = weather
     return out
 
 
@@ -407,14 +425,11 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
     if "zones" in out:
         out["zones"] = [_public_zone(z, own) for z in out["zones"] if isinstance(z, dict)] \
             if isinstance(out["zones"], list) else []
-    weather = block.get("weather")
-    if isinstance(weather, dict):
-        # the mission's weather at sea level, clouds base above SEA LEVEL (an airfield's are above the ground): the
-        # website's weather panel
-        out["weather"] = {k: weather[k] for k in PUBLIC_MISSION_WEATHER_KEYS if k in weather}
-        clouds = weather.get("clouds")
-        if isinstance(clouds, dict):
-            out["weather"]["clouds"] = {k: clouds[k] for k in PUBLIC_CLOUDS_KEYS if k in clouds}
+    # the mission's weather at sea level, clouds base above SEA LEVEL (an airfield's are above the ground): the
+    # website's weather panel
+    weather = _weather_of(block.get("weather"), PUBLIC_MISSION_WEATHER_KEYS)
+    if weather is not None:
+        out["weather"] = weather
     if "territory" in out:
         out["territory"] = _pick_all(out["territory"], PUBLIC_TERRITORY_KEYS)
     if "convoys" in out:
@@ -690,9 +705,13 @@ def live_view_of(tables: dict[str, Any], view: str, own: str) -> dict[str, Any]:
     and weapons, ``_live_players``), and the aircraft and ground units an
     advanced pilot knows (``_known``, ``own`` the players' side), whitelisted, the enemy's names taken away
     (``_without_enemy_names``), and the airfields ``own`` holds, and the weapons in flight ``own`` fired
-    (``_own_shots``), and ``own``'s bullseye alone (VMCT FEAT-SITAC-LIVE-GAPS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s.  Any other view is refused upstream, never served."""
+    (``_own_shots``), and ``own``'s bullseye alone (VMCT FEAT-SITAC-LIVE-GAPS).  In both, a ``detected`` of ``{blue, red}`` is ``own``'s,
+    and the weather, the mission's and every airfield's whatever its side, keeps its listed keys alone (VMCT
+    FEAT-SITAC-LIVE-WEATHER).  Any other view is refused upstream, never served."""
     tables = {**tables, "aircraft": with_detected_for(tables.get("aircraft"), own),
-              "units": with_detected_for(tables.get("units"), own)}
+              "units": with_detected_for(tables.get("units"), own),
+              "weather": _weather_of(tables.get("weather"), PUBLIC_MISSION_WEATHER_KEYS),
+              "airfields_weather": _airfields_weather(tables.get("airfields_weather"))}
     if view == "full":
         return tables
     bullseye = tables.pop("bullseye", None)

@@ -316,7 +316,9 @@ class CampaignService:
         if info.server_status not in LEASE_STATUSES or self._send_lease is None:
             raise reader.CampaignError(409, "server_not_running", "the campaign's server is not running")
         lease = live.lease_seconds(seconds)
-        if not await self._send_lease(info.name, lease):
+        # the mission sends its weather once; the bot asks for it until it has it: at the first lease, and after its own
+        # restart (VMCT FEAT-SITAC-LIVE-WEATHER)
+        if not await self._send_lease(info.name, lease, not self.feed.has_weather(info.name)):
             raise reader.CampaignError(503, "lease_not_sent", "the lease could not be handed to the mission")
         self.feed.open_lease(info.name, lease)
         return {**self._names(found, info), "lease_seconds": lease}
