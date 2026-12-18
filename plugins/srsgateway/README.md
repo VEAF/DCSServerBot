@@ -4,7 +4,7 @@ VEAF-specific plugin: it sends the mission's SRS messages to the VEAF SRS gatewa
 The gateway is a service that stays connected to the SRS servers; it speaks a text (text to speech) or plays a sound file on a frequency.
 Without this plugin, the VEAF scripts start `DCS-SR-ExternalAudio.exe` once per message.
 
-It also keeps the [radio channels the mission publishes](#the-missions-radio-channels) and serves them to a website on `GET /radio/presets`.
+It also keeps the [radio channels the mission publishes](#the-missions-radio-channels) and serves them to a website on `GET /radio/presets`, and gives the gateway [each server's mission time](#the-mission-time), so that the radio recordings keep it.
 
 ## The chain
 
@@ -85,6 +85,24 @@ The plugin asks the gateway `GET /transponders?srs_port=<port>`, with the key, a
 - The live route waits `transponders_timeout` seconds at most (2 by default); then, or on any error, the list is unknown and the live table goes on without transponders. After a failure the gateway is asked again 30 s later only, so a gateway down does not slow the live table at each read.
 - A gateway that cannot answer is logged once (`WARNING srsgateway: <server>: transponders not read, …`), and once again when it answers (`INFO … the gateway answers again with the transponders.`).
 - A gateway older than this route answers 404: logged once in the same way.
+
+## The mission time
+
+The gateway records the radio transmissions of a server (VMCT FEAT-RADIO-RECORDING-REPLAY).
+Each transmission keeps the real time and the mission time (D8), to line up the radio with a replay; SRS does not know the mission time, so this plugin gives it.
+
+The mission time is DCS's model time: seconds since the mission started, stopped while the server is paused (the real time goes on).
+
+1. The bot's monitoring asks every DCS server for its state each minute (`getMissionUpdate`: mission time and pause).
+2. The plugin also asks for it at `onSimulationStart`, `onSimulationPause` and `onSimulationResume`, so a pause or a resume reaches the gateway at once.
+3. For each answer, the plugin sends `PUT /recordings/clock` with the key: `{"srs_port": 5002, "mission_time_s": 3725.4, "paused": false}`.
+4. Between two reports, the gateway moves the mission time forward with the real time, unless paused; a report older than 5 min is no longer believed, and the recording then keeps the real time only.
+
+- Only a server with a gateway sends it: `url`, a key, not `enabled: false`, and an SRS port. Nothing is asked of a server without one.
+- One request at a time per SRS port, 5 s at most. A report that arrives meanwhile waits; a newer one replaces it, so a pause is never overtaken by an older report. A report that waited is moved forward by its wait, unless paused.
+- A server the gateway does not record still answers 200 (`"recording": false`): nothing to do.
+- A gateway that refuses the report (HTTP other than 200, a gateway older than the route answers 404) or cannot be reached is logged once: `WARNING srsgateway: <server>: mission time not sent, …`. The next failures go to the debug log, until the gateway takes a report again: `INFO … the gateway takes the mission time again.`
+- A mission time that is not a number from 0 up is not sent (debug log).
 
 ## The mission's radio channels
 
