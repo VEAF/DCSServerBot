@@ -16,15 +16,19 @@ end
 
 -- Open or renew the live feed of a VMCT mission, a campaign or not (VEAF scripts' veafLive; veafCampaign before VMCT
 -- FEAT-SITAC-LIVE-ANY-MISSION): the mission sends the players' aircraft and the ground units to the bot until the lease
--- runs out. A mission without the function ignores it.
+-- runs out. A mission without the function ignores it. `weather` says whether the bot waits for the mission's weather
+-- (VMCT FEAT-SITAC-LIVE-WEATHER): veafLive sends it once; an older veafLive ignores the second argument, and a bot that
+-- does not say it gets nil, for which the mission sends its weather when a lease opens. Not a new command: a hook of
+-- before it still works, so HOOK_VERSION stays.
 function dcsbot.campaignRealtimeLease(json)
     log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignRealtimeLease()')
     announce()
     local seconds = math.floor(tonumber(json.seconds) or 60)
+    local weather = json.weather == nil and 'nil' or tostring(json.weather == true)
     local script = string.format(
-        'if veafLive and veafLive.lease then veafLive.lease(%d) '
+        'if veafLive and veafLive.lease then veafLive.lease(%d, %s) '
         .. 'elseif veafCampaign and veafCampaign.realtimeLease then veafCampaign.realtimeLease(%d) end',
-        seconds, seconds)
+        seconds, weather, seconds)
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 

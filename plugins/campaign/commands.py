@@ -74,14 +74,15 @@ class Campaign(Plugin[CampaignListener]):
             return None
         return await veafpilots.level_of_discord_id(discord_id)
 
-    async def _send_lease(self, instance_name: str, seconds: int) -> bool:
-        """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``)."""
+    async def _send_lease(self, instance_name: str, seconds: int, weather_wanted: bool) -> bool:
+        """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``), saying whether
+        the bot waits for the mission's weather."""
         instance = self.node.instances.get(instance_name)
         server = instance.server if instance else None
         if server is None:
             return False
         try:
-            await server.send_to_dcs({"command": "campaignRealtimeLease", "seconds": seconds})
+            await server.send_to_dcs({"command": "campaignRealtimeLease", "seconds": seconds, "weather": weather_wanted})
         except Exception as error:  # the route answers 503; the bot goes on
             self.log.warning(f"campaign: {instance_name}: cannot send the live lease: {error}")
             return False
