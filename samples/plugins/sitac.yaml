@@ -1,0 +1,8 @@
+# config/plugins/sitac.yaml
+# The SITAC's recording on the VEAF website, from Discord (/sitac) and the DCS chat (-sitac).
+# The key does not go here: store it once with the command given in plugins/sitac/README.md.
+DEFAULT:
+  url: https://www.veaf.org                     # base URL of the website
+  timeout: 10                                   # seconds to wait for the website's answer
+# DCS.server1:
+#   site_server: VEAF Privé 1                   # only if the website knows this server by another name
