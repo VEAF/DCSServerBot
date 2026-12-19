@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DCSServerBot schema descriptions \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-19 09:06+0100\n"
+"POT-Creation-Date: 2026-12-19 14:12+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -413,6 +413,11 @@ msgstr "Titre de l'annonce ; {} est remplacé par la version."
 msgid "Anomalous ticks in a row needed to confirm DDoS start."
 msgstr "Ticks anormaux consécutifs nécessaires pour confirmer le début d'un DDoS."
 
+#. sitac_schema:schema;element_schema.enabled
+#: plugins/sitac/schemas/sitac_schema.yaml:19
+msgid "Answer the SITAC's Discord and chat commands for this server. Default true."
+msgstr ""
+
 #. radar_schema:schema;element_schema
 #: services/radar/schemas/radar_schema.yaml:14
 msgid "Applies to every instance of this node."
@@ -440,6 +445,7 @@ msgstr "S'applique à chaque instance de ce nœud."
 #. pretense_schema:schema;element_schema
 #. punishment_schema:schema;element_schema
 #. scheduler_schema:schema;element_schema
+#. sitac_schema:schema;element_schema
 #. slotblocking_schema:schema;element_schema
 #. srs_schema:schema;element_schema
 #. srsgateway_schema:schema;element_schema
@@ -459,7 +465,7 @@ msgstr "S'applique à chaque instance de ce nœud."
 #: plugins/missionstats/schemas/missionstats_schema.yaml:14 plugins/motd/schemas/motd_schema.yaml:209
 #: plugins/pretense/schemas/pretense_schema.yaml:14
 #: plugins/punishment/schemas/punishment_schema.yaml:14
-#: plugins/scheduler/schemas/scheduler_schema.yaml:195
+#: plugins/scheduler/schemas/scheduler_schema.yaml:195 plugins/sitac/schemas/sitac_schema.yaml:14
 #: plugins/slotblocking/schemas/slotblocking_schema.yaml:14 plugins/srs/schemas/srs_schema.yaml:14
 #: plugins/srsgateway/schemas/srsgateway_schema.yaml:14 plugins/tacview/schemas/tacview_schema.yaml:14
 #: plugins/tickets/schemas/tickets_schema.yaml:159 plugins/tournament/schemas/tournament_schema.yaml:14
@@ -491,6 +497,7 @@ msgstr "S'applique à chaque instance."
 #. punishment_schema:schema;instance_schema
 #. radar_schema:schema;instance_schema
 #. scheduler_schema:schema;instance_schema
+#. sitac_schema:schema;instance_schema
 #. slotblocking_schema:schema;instance_schema
 #. srs_schema:schema;instance_schema
 #. srsgateway_schema:schema;instance_schema
@@ -507,7 +514,7 @@ msgstr "S'applique à chaque instance."
 #: plugins/lotatc/schemas/lotatc_schema.yaml:5 plugins/mission/schemas/mission_schema.yaml:5
 #: plugins/missionstats/schemas/missionstats_schema.yaml:5 plugins/motd/schemas/motd_schema.yaml:200
 #: plugins/pretense/schemas/pretense_schema.yaml:5 plugins/punishment/schemas/punishment_schema.yaml:5
-#: plugins/scheduler/schemas/scheduler_schema.yaml:186
+#: plugins/scheduler/schemas/scheduler_schema.yaml:186 plugins/sitac/schemas/sitac_schema.yaml:5
 #: plugins/slotblocking/schemas/slotblocking_schema.yaml:5 plugins/srs/schemas/srs_schema.yaml:5
 #: plugins/srsgateway/schemas/srsgateway_schema.yaml:5 plugins/tacview/schemas/tacview_schema.yaml:5
 #: plugins/tickets/schemas/tickets_schema.yaml:190 plugins/tournament/schemas/tournament_schema.yaml:5
@@ -828,6 +835,11 @@ msgstr "URL de base de l'API compatible OpenAI."
 #. srsgateway_schema:schema;element_schema.url
 #: plugins/srsgateway/schemas/srsgateway_schema.yaml:25
 msgid "Base URL of the SRS gateway; /say, /play, /transponders and /recordings/clock are added to it."
+msgstr ""
+
+#. sitac_schema:schema;element_schema.url
+#: plugins/sitac/schemas/sitac_schema.yaml:25
+msgid "Base URL of the VEAF website; /api/sitac-bot/<action> is added to it."
 msgstr ""
 
 #. presets_schema:schema;cloud_map.base
@@ -3318,6 +3330,13 @@ msgstr ""
 msgid "Keeps the number of blue and red players balanced."
 msgstr "Maintient l'équilibre du nombre de joueurs bleus et rouges."
 
+#. sitac_schema:schema;element_schema.api_key
+#: plugins/sitac/schemas/sitac_schema.yaml:31
+msgid ""
+"Key sent in the X-API-Key header (the website's SITAC_BOT_KEY). Leave it out to read it from the "
+"secret store (key sitac_bot_api_key)."
+msgstr ""
+
 #. srsgateway_schema:schema;element_schema.api_key
 #: plugins/srsgateway/schemas/srsgateway_schema.yaml:31
 msgid ""
@@ -4320,6 +4339,13 @@ msgstr ""
 #: services/music/schemas/music_schema.yaml:106
 msgid "Name of this radio as displayed in SRS."
 msgstr "Nom de cette radio tel qu'affiché dans SRS."
+
+#. sitac_schema:schema;element_schema.site_server
+#: plugins/sitac/schemas/sitac_schema.yaml:43
+msgid ""
+"Name of this server on the website (its « Nom DCSServerBot »), when it is not the server's "
+"display name in the bot."
+msgstr ""
 
 #. lotatc_schema:schema;node_lotatc_schema.name
 #: extensions/lotatc/schemas/lotatc_schema.yaml:15
@@ -6113,6 +6139,11 @@ msgstr "Secondes d'attente de réparation après une éjection sans avoir été 
 #. srsgateway_schema:schema;element_schema.timeout
 #: plugins/srsgateway/schemas/srsgateway_schema.yaml:47
 msgid "Seconds to wait for the gateway's answer before giving up. Default 10."
+msgstr ""
+
+#. sitac_schema:schema;element_schema.timeout
+#: plugins/sitac/schemas/sitac_schema.yaml:37
+msgid "Seconds to wait for the website's answer before giving up. Default 10."
 msgstr ""
 
 #. nodes_schema:regex;(.+).cluster.heartbeat_timeout
