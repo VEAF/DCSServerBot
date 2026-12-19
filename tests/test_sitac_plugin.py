@@ -8,7 +8,9 @@ records what it receives and answers as the website's ``/api/sitac-bot/*`` does.
 * the answer shown is the website's message: a success, a player without a linked account, a player without the role;
 * a website down, slow or answering garbage, and a key refused: a short message to the player, never an exception,
   and the key never in the log;
-* the chat words: nothing = the state, ``save`` needs its minutes, anything else gets the usage.
+* the chat words: nothing = the state, ``save`` needs its minutes, anything else gets the usage;
+* a mark (ticket 07): its text, blanks collapsed and cut at 80 characters, from the chat and from Discord; an empty
+  mark is refused without asking the website.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from aiohttp import web
 
 from plugins.sitac import commands as sc
 from plugins.sitac.commands import Sitac
-from plugins.sitac.listener import MAX_MINUTES, SitacListener, parse
+from plugins.sitac.listener import EMPTY_MARK, MAX_MARK, MAX_MINUTES, SitacListener, mark_text, parse
 
 pytestmark = pytest.mark.asyncio
 
@@ -400,3 +402,114 @@ async def test_a_discord_member_without_a_dcs_player_is_sent_by_discord_id(site)
     # THEN only his Discord id is sent, and he is told how to link his account
     assert site.requests[0]["json"] == {"server": "VEAF Privé 1", "discord_id": "777", "minutes": 10}
     assert interaction.followup.sent == [(LINK_HELP, {"ephemeral": True})]
+
+
+# --- the mark (ticket 07) -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("params", "text"), [
+    (["mark", "toto"], "toto"),
+    (["MARQUE", "SAM", "", "au", "nord"], "SAM au nord"),
+    (["mark", "x" * (MAX_MARK + 20)], "x" * MAX_MARK),
+])
+async def test_a_mark_from_the_chat(site, params, text):
+    # GIVEN a configured plugin and a player linked to a Discord member
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer(member_id=4242)
+
+    # WHEN the player marks
+    await run_chat(make_listener(plugin), player, params)
+    await close(plugin)
+
+    # THEN the website gets the mark's text, in his name
+    [request] = site.requests
+    assert request["action"] == "mark"
+    assert request["json"] == {"server": "VEAF Privé 1", "ucid": UCID, "discord_id": "4242", "text": text}
+    # AND he reads the website's answer
+    assert player.chat == ["ok mark"]
+
+
+@pytest.mark.parametrize("params", [["mark"], ["mark", "", "  "]])
+async def test_an_empty_mark_is_refused_in_the_chat(site, params):
+    # GIVEN a configured plugin
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+
+    # WHEN the player marks without a text
+    await run_chat(make_listener(plugin), player, params)
+
+    # THEN he is told what is missing, and the website is not asked
+    assert site.requests == []
+    assert player.chat == [f"{EMPTY_MARK} -sitac mark <texte>"]
+
+
+async def test_the_websites_refusal_of_a_mark_is_shown(site):
+    # GIVEN a server whose memory is paused
+    paused = "Personne n'est en slot sur ce serveur : pas de marque tant que la mémoire est en pause."
+    site.answers["mark"] = (409, {"detail": {"reason": "buffer_paused", "message": paused}})
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+
+    # WHEN the player marks
+    await run_chat(make_listener(plugin), player, ["mark", "toto"])
+    await close(plugin)
+
+    # THEN he reads why
+    assert player.chat == [paused]
+
+
+async def test_mark_text_never_ends_on_a_blank():
+    assert mark_text("  a   b  ") == "a b"
+    assert mark_text("a" * (MAX_MARK - 1) + " b") == "a" * (MAX_MARK - 1)
+    assert mark_text(" \t ") == ""
+
+
+async def test_the_usage_names_the_mark(site):
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+    await run_chat(make_listener(plugin), player, ["record"])
+    assert "-sitac mark <texte>" in player.chat[0]
+
+
+class _ResponseWithMessage(_Response):
+    def __init__(self):
+        super().__init__()
+        self.messages: list[tuple[str, dict]] = []
+
+    async def send_message(self, content, **kwargs):
+        self.messages.append((content, kwargs))
+
+
+async def test_a_mark_from_discord(site):
+    # GIVEN a configured plugin, and a member with a verified DCS player
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+
+    async def get_ucid_by_member(member, verified=False):
+        return UCID
+
+    plugin.bot.get_ucid_by_member = get_ucid_by_member
+    interaction = make_interaction()
+
+    # WHEN he marks
+    await Sitac.mark.callback(plugin, interaction, make_server(), text="  toto  ")
+    await close(plugin)
+
+    # THEN the website gets the trimmed text in his name, and only he reads the answer
+    [request] = site.requests
+    assert (request["action"], request["json"]) == (
+        "mark", {"server": "VEAF Privé 1", "ucid": UCID, "discord_id": "777", "text": "toto"})
+    assert interaction.followup.sent == [("ok mark", {"ephemeral": True})]
+
+
+async def test_a_blank_mark_from_discord_is_refused(site):
+    # GIVEN a configured plugin
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    interaction = make_interaction()
+    interaction.response = _ResponseWithMessage()
+
+    # WHEN a member marks with blanks only (Discord lets them through its minimum length)
+    await Sitac.mark.callback(plugin, interaction, make_server(), text="   ")
+
+    # THEN he is told what is missing, and the website is not asked
+    assert site.requests == []
+    assert interaction.response.messages == [(EMPTY_MARK, {"ephemeral": True})]
