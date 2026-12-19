@@ -52,21 +52,21 @@ class SitacListener(EventListener["Sitac"]):
         self._tasks: set[asyncio.Task] = set()
 
     def usage(self) -> str:
-        command = f"{self.prefix}{self.sitac.name}"
+        command = f"{self.prefix}{self.rec.name}"
         return (f"{command} : état de l'enregistrement de la SITAC\n"
                 f"{command} save <minutes> : sauvegarde les dernières minutes de vol\n"
                 f"{command} start [minutes] : démarre le magnétoscope (avec les dernières minutes de vol)\n"
                 f"{command} stop : arrête le magnétoscope\n"
                 f"{command} mark <texte> : pose une marque dans la timeline de l'enregistrement")
 
-    @chat_command(name="sitac", usage="[save <min> | start [min] | stop | mark <texte>]",
+    @chat_command(name="rec", usage="[save <min> | start [min] | stop | mark <texte>]",
                   help="enregistrement de la SITAC : état, sauvegarde, magnétoscope, marque")
-    async def sitac(self, server: Server, player: Player, params: list[str]):
+    async def rec(self, server: Server, player: Player, params: list[str]):
         params = params or []
         if params and params[0].casefold() in MARK_WORDS:
             text = mark_text(' '.join(params[1:]))
             if not text:
-                await player.sendChatMessage(f"{EMPTY_MARK} {self.prefix}{self.sitac.name} mark <texte>")
+                await player.sendChatMessage(f"{EMPTY_MARK} {self.prefix}{self.rec.name} mark <texte>")
                 return
             self._spawn(self._ask(server, player, 'mark', text=text))
             return

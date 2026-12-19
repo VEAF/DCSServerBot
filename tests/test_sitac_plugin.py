@@ -112,7 +112,7 @@ def make_listener(plugin: Sitac) -> SitacListener:
 
 
 async def run_chat(listener: SitacListener, player: FakePlayer, params: list[str], server=None) -> None:
-    await SitacListener.sitac(listener, server or make_server(), player, params)
+    await SitacListener.rec(listener, server or make_server(), player, params)
     if listener._tasks:
         await asyncio.gather(*listener._tasks)
 
@@ -183,7 +183,7 @@ async def test_a_command_that_does_not_read_gets_the_usage(site, params):
     # THEN he gets the usage, and the website is not asked
     assert site.requests == []
     [usage] = player.chat
-    assert "-sitac save <minutes>" in usage and "-sitac stop" in usage
+    assert "-rec save <minutes>" in usage and "-rec stop" in usage
 
 
 async def test_parse_reads_nothing_as_the_state():
@@ -200,7 +200,7 @@ async def test_the_chat_does_not_wait_for_the_website(site):
     player = FakePlayer()
 
     # WHEN the player types the command
-    await asyncio.wait_for(SitacListener.sitac(listener, make_server(), player, ["stop"]), timeout=0.2)
+    await asyncio.wait_for(SitacListener.rec(listener, make_server(), player, ["stop"]), timeout=0.2)
 
     # THEN the command returns at once, and the answer comes later
     assert player.chat == []
@@ -440,7 +440,7 @@ async def test_an_empty_mark_is_refused_in_the_chat(site, params):
 
     # THEN he is told what is missing, and the website is not asked
     assert site.requests == []
-    assert player.chat == [f"{EMPTY_MARK} -sitac mark <texte>"]
+    assert player.chat == [f"{EMPTY_MARK} -rec mark <texte>"]
 
 
 async def test_the_websites_refusal_of_a_mark_is_shown(site):
@@ -468,7 +468,7 @@ async def test_the_usage_names_the_mark(site):
     plugin = make_plugin({"url": site.url, "api_key": KEY})
     player = FakePlayer()
     await run_chat(make_listener(plugin), player, ["record"])
-    assert "-sitac mark <texte>" in player.chat[0]
+    assert "-rec mark <texte>" in player.chat[0]
 
 
 class _ResponseWithMessage(_Response):
@@ -513,3 +513,18 @@ async def test_a_blank_mark_from_discord_is_refused(site):
     # THEN he is told what is missing, and the website is not asked
     assert site.requests == []
     assert interaction.response.messages == [(EMPTY_MARK, {"ephemeral": True})]
+
+
+
+# --- the command renamed -rec and /rec on 2026-12-19 (`sitac` names the map), no alias kept ---------------------------
+
+
+async def test_the_chat_command_is_rec_and_sitac_is_no_longer_handled():
+    assert set(SitacListener.__chat_commands__) == {"rec"}
+    assert not any("sitac" in command.aliases for command in SitacListener.__chat_commands__.values())
+
+
+async def test_the_discord_group_is_rec():
+    assert Sitac.rec.name == "rec"
+    assert {command.name for command in Sitac.rec.commands} == {"status", "save", "start", "stop", "mark"}
+    assert not hasattr(Sitac, "sitac")

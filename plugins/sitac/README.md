@@ -12,19 +12,20 @@ Saving, starting, stopping and marking need the website's role `ROLE_SITAC_RECOR
 ### In the DCS chat
 
 The bot's chat prefix is `-` on the VEAF servers (`chat_command_prefix` in `main.yaml`): `/` belongs to the VEAF scripts.
-The command is `-sitac`; no other plugin of the bot uses that name.
+The command is `-rec`; no other plugin of the bot, nor the bot itself, uses that name.
+The command was `-sitac` until 2026-12-19 (`sitac` names the map, not the recorder); the old name is not kept.
 
 | Typed in the chat | What it does |
 |---|---|
-| `-sitac` (or `-sitac status`, `-sitac etat`) | The state: the recorder running or stopped, who started it and when; for a recorder, how much flight the memory holds |
-| `-sitac save <minutes>` (or `sauve`) | Saves the last `<minutes>` of flight of the memory as a recording, pauses not counted; the whole memory when it holds less |
-| `-sitac start` | Starts the recorder; it stops by itself 30 minutes after the player who started it left the server |
-| `-sitac start <minutes>` | The same, beginning with the last `<minutes>` of flight of the memory |
-| `-sitac stop` | Stops the recorder; the recording is saved |
-| `-sitac mark <text>` (or `marque`) | Puts a mark `<text>` in the timeline, with the player's name; the website refuses it while the server's memory is paused (nobody in a slot) |
+| `-rec` (or `-rec status`, `-rec etat`) | The state: the recorder running or stopped, who started it and when; for a recorder, how much flight the memory holds |
+| `-rec save <minutes>` (or `sauve`) | Saves the last `<minutes>` of flight of the memory as a recording, pauses not counted; the whole memory when it holds less |
+| `-rec start` | Starts the recorder; it stops by itself 30 minutes after the player who started it left the server |
+| `-rec start <minutes>` | The same, beginning with the last `<minutes>` of flight of the memory |
+| `-rec stop` | Stops the recorder; the recording is saved |
+| `-rec mark <text>` (or `marque`) | Puts a mark `<text>` in the timeline, with the player's name; the website refuses it while the server's memory is paused (nobody in a slot) |
 
 Anything else gets the list of these commands in the chat.
-The text of a mark is the rest of the line, blanks collapsed, cut at 80 characters; `-sitac mark` alone is refused in the chat, without asking the website.
+The text of a mark is the rest of the line, blanks collapsed, cut at 80 characters; `-rec mark` alone is refused in the chat, without asking the website.
 The answer comes in the chat, to the player only, after the website answered (a few seconds at most): the chat is not held meanwhile.
 
 The website finds the player by his UCID (the DCS player linked to a website account), else by his Discord id when the bot knows a verified link (`/linkme`).
@@ -33,13 +34,14 @@ The website finds the player by his UCID (the DCS player linked to a website acc
 
 | Command | What it does |
 |---|---|
-| `/sitac status server:<server>` | The state |
-| `/sitac save server:<server> minutes:<minutes>` | Saves the last minutes of flight |
-| `/sitac start server:<server> [minutes:<minutes>]` | Starts the recorder, optionally with the last minutes of the memory |
-| `/sitac stop server:<server>` | Stops the recorder |
-| `/sitac mark server:<server> text:<text>` | Puts a mark in the timeline (80 characters at most) |
+| `/rec status server:<server>` | The state |
+| `/rec save server:<server> minutes:<minutes>` | Saves the last minutes of flight |
+| `/rec start server:<server> [minutes:<minutes>]` | Starts the recorder, optionally with the last minutes of the memory |
+| `/rec stop server:<server>` | Stops the recorder |
+| `/rec mark server:<server> text:<text>` | Puts a mark in the timeline (80 characters at most) |
 
 The answer is visible to the member who ran the command only.
+The group was `/sitac` until 2026-12-19; the bot's sync of its commands drops it.
 The website finds the member by his verified DCS player (`/linkme`), else by his Discord id: a member who logs in to the website with Discord is found even without a DCS player.
 
 ### What the website receives
@@ -75,7 +77,7 @@ DEFAULT:
 The website knows each server by its « Nom DCSServerBot » (admin page Serveurs), which must be the bot's display name of the server (`server.name`).
 Without `url` or a key, every command answers « not configured » and logs a warning.
 
-The chat command can be renamed, disabled or restricted to Discord roles like any other, with `chat_commands` at the top of `sitac.yaml`.
+The chat command can be renamed, disabled or restricted to Discord roles like any other, with `chat_commands` at the top of `sitac.yaml`, under the key `rec`.
 
 ### The key
 

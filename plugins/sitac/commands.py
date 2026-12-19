@@ -117,7 +117,7 @@ class Sitac(Plugin[SitacListener]):
 
     # -------------------------------------------------------------------------------- Discord
 
-    sitac = Group(name="sitac", description="Enregistrement de la SITAC sur le site VEAF")
+    rec = Group(name="rec", description="Enregistrement de la SITAC sur le site VEAF")
 
     async def _answer(self, interaction: discord.Interaction, server: Server, action: str,
                       minutes: int | None = None, text: str | None = None) -> None:
@@ -128,13 +128,13 @@ class Sitac(Plugin[SitacListener]):
                                   text=text)
         await interaction.followup.send(message, ephemeral=True)
 
-    @sitac.command(name='status', description="L'état de l'enregistrement de la SITAC d'un serveur")
+    @rec.command(name='status', description="L'état de l'enregistrement de la SITAC d'un serveur")
     @app_commands.guild_only()
     async def status(self, interaction: discord.Interaction,
                      server: app_commands.Transform[Server, utils.ServerTransformer]):
         await self._answer(interaction, server, 'status')
 
-    @sitac.command(name='save', description="Sauvegarde les dernières minutes de vol de la mémoire de la SITAC")
+    @rec.command(name='save', description="Sauvegarde les dernières minutes de vol de la mémoire de la SITAC")
     @app_commands.guild_only()
     @app_commands.describe(minutes="Les dernières minutes de vol à garder (la mémoire en garde 2 h)")
     async def save(self, interaction: discord.Interaction,
@@ -142,7 +142,7 @@ class Sitac(Plugin[SitacListener]):
                    minutes: app_commands.Range[int, 1, MAX_MINUTES]):
         await self._answer(interaction, server, 'save', minutes)
 
-    @sitac.command(name='start', description="Démarre le magnétoscope de la SITAC")
+    @rec.command(name='start', description="Démarre le magnétoscope de la SITAC")
     @app_commands.guild_only()
     @app_commands.describe(minutes="Commencer avec les dernières minutes de vol de la mémoire (facultatif)")
     async def start(self, interaction: discord.Interaction,
@@ -150,13 +150,13 @@ class Sitac(Plugin[SitacListener]):
                     minutes: app_commands.Range[int, 1, MAX_MINUTES] | None = None):
         await self._answer(interaction, server, 'start', minutes)
 
-    @sitac.command(name='stop', description="Arrête le magnétoscope de la SITAC")
+    @rec.command(name='stop', description="Arrête le magnétoscope de la SITAC")
     @app_commands.guild_only()
     async def stop(self, interaction: discord.Interaction,
                    server: app_commands.Transform[Server, utils.ServerTransformer]):
         await self._answer(interaction, server, 'stop')
 
-    @sitac.command(name='mark', description="Pose une marque dans la timeline de l'enregistrement de la SITAC")
+    @rec.command(name='mark', description="Pose une marque dans la timeline de l'enregistrement de la SITAC")
     @app_commands.guild_only()
     @app_commands.describe(text=f"Le texte de la marque ({MAX_MARK} caractères au plus)")
     async def mark(self, interaction: discord.Interaction,
