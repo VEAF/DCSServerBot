@@ -157,13 +157,17 @@ async def _replay_scope(ctx: Any, server_name: Any) -> tuple[Any, Any, ActionRes
 @action(kind="read")
 async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "",
                                  date_from: str = "", date_to: str = "",
-                                 offset: int = 0, limit: int = REPLAY_LIMIT) -> ActionResult:
+                                 offset: int = 0, limit: int = REPLAY_LIMIT,
+                                 ucid: str = "") -> ActionResult:
     """One page of the replay index, newest first, with the total of the filtered set.
 
     *pilot* is a contains match on an aircraft's pilot name — the same comparison the page's filter
     box makes. *server_name* narrows to one server; the recording's own server is the filter, so a
     shared export directory (a recording naming no server) is only in the unfiltered index.
     *date_from* / *date_to* are inclusive UTC days on the moment the recording was made.
+    *ucid* keeps the recordings where an aircraft row resolved to that player (``player_ucid``): an
+    EXACT match on the UCID, with no fallback on the pilot name, so a caller listing one player's
+    own flights never receives a recording someone else flew under a similar nick.
 
     *limit* defaults to :data:`REPLAY_LIMIT` and is CLAMPED to :data:`REPLAY_LIMIT_MAX`; *offset* is
     clamped to 0..:data:`REPLAY_OFFSET_MAX`. Both reach the statement the site read carries, so one
@@ -189,7 +193,8 @@ async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "
     try:
         answer = await site_reads.replay_recordings(
             site, pool, pilot=_text(pilot).strip() or None, server=chosen or None,
-            date_from=since, date_to=until, offset=start, limit=size)
+            date_from=since, date_to=until, offset=start, limit=size,
+            ucids=[own] if (own := _text(ucid).strip()) else None)
     except Exception:
         log.exception("list_replay_recordings failed")
         return ActionResult(success=False, message=READ_FAILED)
@@ -245,7 +250,8 @@ async def get_replay_recording(ctx: Any, recording_id: str) -> ActionResult:
     never an empty object.
 
     Returns ``{recording, aircraft}`` — the list's own columns plus the stored root, and one row per
-    aircraft in the order the ACMI declares them.
+    aircraft in the order the ACMI declares them, each with the ``player_ucid`` its pilot name
+    resolved to (``None`` for an AI or an ambiguous name).
     """
     wanted = _recording_id(recording_id)
     if wanted is None:

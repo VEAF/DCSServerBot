@@ -4035,8 +4035,11 @@ SELECT {_REPLAY_COLUMNS.strip()}, r.root,
 """
 
 #: One recording's aircraft, in the order they were created — the order the ACMI declares them.
+#: ``player_ucid`` is for the API key's callers (the REST detail row); the public page builds its own
+#: rows field by field and never prints it.
 _REPLAY_AIRCRAFT_SQL = """
-SELECT a.object_id, a.type, a.name, a.pilot, a.group_name, a.created_offset, a.deleted_offset
+SELECT a.object_id, a.type, a.name, a.pilot, a.group_name, a.created_offset, a.deleted_offset,
+       a.player_ucid
   FROM tacview_aircraft a
  WHERE a.recording_id = %(recording_id)s
  ORDER BY a.created_offset, a.object_id

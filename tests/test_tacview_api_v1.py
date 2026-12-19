@@ -70,6 +70,8 @@ FLIGHT_LEFT = 120.0
 AIRCRAFT = {"object_id": FLIGHT_OBJECT_ID, "type": "F-16C_50", "name": "F-16C_50",
             "pilot": FLIGHT_PILOT, "group_name": "Green", "created_offset": FLIGHT_CREATED,
             "deleted_offset": FLIGHT_LEFT}
+#: the UCID the fixture pilot's name resolved to when the recording was indexed
+FLIGHT_UCID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
 #: the rows exactly, in the order the design record lists them
 DECLARED = [
@@ -191,7 +193,9 @@ def replay_answers(tables: frozenset = REPLAY_TABLES) -> Any:
         if "DISTINCT server_name FROM tacview_recordings" in sql:
             return [("SER-1",), ("SER-2",)] if "tacview_recordings" in tables else []
         if "ORDER BY a.created_offset, a.object_id" in sql:      # one recording's aircraft
-            return [dict(AIRCRAFT)] if bound.get("recording_id") == 2 else []
+            # the column is only there when the statement selects it, as a real cursor would
+            ucid = {"player_ucid": FLIGHT_UCID} if "a.player_ucid" in sql.split(" FROM ")[0] else {}
+            return [dict(AIRCRAFT, **ucid)] if bound.get("recording_id") == 2 else []
         if "a.object_id = %(object_id)s" in sql:                # the flight lookup the trim uses
             if bound.get("recording_id") == 2 and bound.get("object_id") == FLIGHT_OBJECT_ID:
                 return [{"object_id": FLIGHT_OBJECT_ID, "pilot": FLIGHT_PILOT,
@@ -702,3 +706,52 @@ async def test_the_index_action_refuses_an_unknown_server_itself(rows):
     assert result.code == "not_found"
     assert result.message == "Server 'GHOST-1' not found."
     assert pool.statements == [], f"a refused name still ran SQL: {pool.queries()}"
+
+
+# ------------------------------------------------------------- the player's own recordings, by UCID
+
+@pytest.mark.asyncio
+async def test_ucid_narrows_the_index_to_that_players_recordings_with_no_name_fallback(rows):
+    """``ucid`` binds the player's UCID alone: a row is kept on ``player_ucid``, never on a name."""
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays", params={"ucid": f" {FLIGHT_UCID} "},
+                                    headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    ran = [(" ".join(sql.split()), params) for sql, params in pool.statements
+           if "FROM tacview_recordings r" in " ".join(sql.split())
+           and "DISTINCT server_name" not in sql]
+    assert len(ran) == 2, f"the page and its total should both run: {pool.queries()}"
+    for sql, params in ran:
+        assert "a.player_ucid = ANY(%(ucids)s::text[])" in sql, sql
+        assert "LOWER(a.pilot) = ANY" not in sql, "a name fallback crept into the UCID filter"
+        assert params["ucids"] == [FLIGHT_UCID]
+        assert "pilots" not in params
+
+
+@pytest.mark.asyncio
+async def test_no_ucid_runs_the_index_unnarrowed(rows):
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays", headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    assert not any("player_ucid" in sql for sql in pool.queries())
+
+
+@pytest.mark.asyncio
+async def test_the_detail_carries_each_aircrafts_player_ucid(rows):
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays/2", headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    aircraft = response.json()["aircraft"]
+    assert [(a["object_id"], a["player_ucid"]) for a in aircraft] == [(FLIGHT_OBJECT_ID, FLIGHT_UCID)]
