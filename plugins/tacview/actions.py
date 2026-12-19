@@ -158,7 +158,7 @@ async def _replay_scope(ctx: Any, server_name: Any) -> tuple[Any, Any, ActionRes
 async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "",
                                  date_from: str = "", date_to: str = "",
                                  offset: int = 0, limit: int = REPLAY_LIMIT,
-                                 ucid: str = "") -> ActionResult:
+                                 ucid: str = "", hide_empty: bool = False) -> ActionResult:
     """One page of the replay index, newest first, with the total of the filtered set.
 
     *pilot* is a contains match on an aircraft's pilot name — the same comparison the page's filter
@@ -168,6 +168,9 @@ async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "
     *ucid* keeps the recordings where an aircraft row resolved to that player (``player_ucid``): an
     EXACT match on the UCID, with no fallback on the pilot name, so a caller listing one player's
     own flights never receives a recording someone else flew under a similar nick.
+    *hide_empty* leaves out the recordings nobody flew in (:data:`site_reads.REPLAY_FLOWN`): shorter
+    than :data:`site_reads.REPLAY_MIN_DURATION` seconds, or with no aircraft resolved to a player.
+    A mission restart leaves such a file every morning; the total and the paging follow the filter.
 
     *limit* defaults to :data:`REPLAY_LIMIT` and is CLAMPED to :data:`REPLAY_LIMIT_MAX`; *offset* is
     clamped to 0..:data:`REPLAY_OFFSET_MAX`. Both reach the statement the site read carries, so one
@@ -194,7 +197,7 @@ async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "
         answer = await site_reads.replay_recordings(
             site, pool, pilot=_text(pilot).strip() or None, server=chosen or None,
             date_from=since, date_to=until, offset=start, limit=size,
-            ucids=[own] if (own := _text(ucid).strip()) else None)
+            ucids=[own] if (own := _text(ucid).strip()) else None, hide_empty=bool(hide_empty))
     except Exception:
         log.exception("list_replay_recordings failed")
         return ActionResult(success=False, message=READ_FAILED)
