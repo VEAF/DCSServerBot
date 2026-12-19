@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DCSServerBot schema descriptions \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-16 10:26+0100\n"
+"POT-Creation-Date: 2026-12-19 09:06+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: it\n"
@@ -17,7 +17,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.18.0\n"
+"Generated-By: Babel 2.19.0\n"
 
 #. punishment_schema:schema;element_schema.exemptions.discord.[0]
 #: plugins/punishment/schemas/punishment_schema.yaml:244
@@ -37,6 +37,11 @@ msgstr "Un UCID di giocatore."
 #. radar_schema:schema;element_schema.keyframe_ticks
 #: services/radar/schemas/radar_schema.yaml:38
 msgid "A published frame is a full keyframe (every track and its trail) every N frames."
+msgstr ""
+
+#. campaign_schema:DEFAULT.stale_seconds
+#: plugins/campaign/schemas/campaign_schema.yaml:28
+msgid "A state file older than this while its server runs is served with stale=true. Default 600."
 msgstr ""
 
 #. scheduler_schema:schema;action_map.times.[0]
@@ -437,6 +442,7 @@ msgstr "Si applica a ogni istanza di questo nodo."
 #. scheduler_schema:schema;element_schema
 #. slotblocking_schema:schema;element_schema
 #. srs_schema:schema;element_schema
+#. srsgateway_schema:schema;element_schema
 #. tacview_schema:schema;element_schema
 #. tickets_schema:schema;tickets_element_schema
 #. tournament_schema:schema;element_schema
@@ -455,8 +461,8 @@ msgstr "Si applica a ogni istanza di questo nodo."
 #: plugins/punishment/schemas/punishment_schema.yaml:14
 #: plugins/scheduler/schemas/scheduler_schema.yaml:195
 #: plugins/slotblocking/schemas/slotblocking_schema.yaml:14 plugins/srs/schemas/srs_schema.yaml:14
-#: plugins/tacview/schemas/tacview_schema.yaml:14 plugins/tickets/schemas/tickets_schema.yaml:159
-#: plugins/tournament/schemas/tournament_schema.yaml:14
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:14 plugins/tacview/schemas/tacview_schema.yaml:14
+#: plugins/tickets/schemas/tickets_schema.yaml:159 plugins/tournament/schemas/tournament_schema.yaml:14
 #: plugins/userstats/schemas/userstats_schema.yaml:61 plugins/voting/schemas/voting_schema.yaml:14
 #: services/cleanup/schemas/cleanup_schema.yaml:14 services/cron/schemas/cron_schema.yaml:14
 #: services/firewall/schemas/firewall_schema.yaml:14
@@ -487,6 +493,7 @@ msgstr "Si applica a ogni istanza."
 #. scheduler_schema:schema;instance_schema
 #. slotblocking_schema:schema;instance_schema
 #. srs_schema:schema;instance_schema
+#. srsgateway_schema:schema;instance_schema
 #. tacview_schema:schema;instance_schema
 #. tickets_schema:schema;tickets_instance_schema
 #. tournament_schema:schema;instance_schema
@@ -502,8 +509,8 @@ msgstr "Si applica a ogni istanza."
 #: plugins/pretense/schemas/pretense_schema.yaml:5 plugins/punishment/schemas/punishment_schema.yaml:5
 #: plugins/scheduler/schemas/scheduler_schema.yaml:186
 #: plugins/slotblocking/schemas/slotblocking_schema.yaml:5 plugins/srs/schemas/srs_schema.yaml:5
-#: plugins/tacview/schemas/tacview_schema.yaml:5 plugins/tickets/schemas/tickets_schema.yaml:190
-#: plugins/tournament/schemas/tournament_schema.yaml:5
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:5 plugins/tacview/schemas/tacview_schema.yaml:5
+#: plugins/tickets/schemas/tickets_schema.yaml:190 plugins/tournament/schemas/tournament_schema.yaml:5
 #: plugins/userstats/schemas/userstats_schema.yaml:52 plugins/voting/schemas/voting_schema.yaml:5
 #: services/cleanup/schemas/cleanup_schema.yaml:5 services/cron/schemas/cron_schema.yaml:5
 #: services/firewall/schemas/firewall_schema.yaml:5
@@ -813,6 +820,11 @@ msgstr "Pressione barometrica (QNH) in mmHg."
 #: extensions/houndtts/schemas/houndtts_schema.yaml:182
 msgid "Base URL of the OpenAI-compatible API."
 msgstr "URL di base dell'API compatibile con OpenAI."
+
+#. srsgateway_schema:schema;element_schema.url
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:25
+msgid "Base URL of the SRS gateway; /say, /play, /transponders and /recordings/clock are added to it."
+msgstr ""
 
 #. presets_schema:schema;cloud_map.base
 #: schemas/presets_schema.yaml:149
@@ -2034,6 +2046,11 @@ msgstr "Ruolo Discord associato alla coalizione blu."
 msgid "Discord role mapped to the red coalition."
 msgstr "Ruolo Discord associato alla coalizione rossa."
 
+#. veafpilots_schema:DEFAULT.roles
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:36
+msgid "Discord role name (or role id) to level; a member with several roles gets the highest."
+msgstr ""
+
 #. servers_schema:regex;(.+).managed_by.[0]
 #: schemas/servers_schema.yaml:607
 msgid "Discord role name allowed to manage this server."
@@ -2636,6 +2653,11 @@ msgstr "File su cui viene replicato il registro di SkyEye."
 msgid "File the custom weather data is read from."
 msgstr "File da cui vengono letti i dati meteo personalizzati."
 
+#. veafpilots_schema:DEFAULT.dry_run_file
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:31
+msgid "File written in a dry run. Default is the pilots file name with .generated before the extension."
+msgstr ""
+
 #. greenieboard_schema:schema;default_schema.Moose.AIRBOSS.grades
 #. greenieboard_schema:schema;element_schema.Moose.AIRBOSS.grades
 #: plugins/greenieboard/schemas/greenieboard_schema.yaml:128
@@ -2740,6 +2762,13 @@ msgstr "Cartella contenente i pacchetti destinati a Saved Games."
 msgid "Folder holding packages destined for the DCS install."
 msgstr "Cartella contenente i pacchetti destinati all'installazione di DCS."
 
+#. campaign_schema:DEFAULT.history.directory
+#: plugins/campaign/schemas/campaign_schema.yaml:38
+msgid ""
+"Folder of the copies, one sub-folder per campaign; a UNC path for a network share (its credential"
+" in the Windows credential store, never here). Never a publicly served folder."
+msgstr ""
+
 #. persistence_schema:schema;persistence_schema.path
 #: extensions/persistence/schemas/persistence_schema.yaml:14
 msgid "Folder under Missions where the persistence data is stored."
@@ -2751,6 +2780,11 @@ msgstr "Cartella sotto Missions in cui sono archiviati i dati di persistenza."
 #: plugins/greenieboard/schemas/greenieboard_schema.yaml:242
 msgid "Folder where Moose AIRBOSS writes its trapsheets."
 msgstr "Cartella in cui Moose AIRBOSS scrive i suoi fogli di appontaggio."
+
+#. srsgateway_schema:schema;element_schema.allowed_dirs
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:36
+msgid "Folders srsPlay may read a sound file from (MP3, OGG, 10 MB at most); any other file is refused."
+msgstr ""
 
 #. lotatc_schema:schema;node_lotatc_schema.announce.footer
 #: extensions/lotatc/schemas/lotatc_schema.yaml:63
@@ -2788,6 +2822,13 @@ msgstr "Percentuale di spazio libero che genera un avviso."
 #: services/monitoring/schemas/monitoring_schema.yaml:39
 msgid "Free-space warnings for the DCS and system drives."
 msgstr "Avvisi sullo spazio libero per le unità di DCS e di sistema."
+
+#. campaign_schema:DEFAULT.history.guard_frequencies
+#: plugins/campaign/schemas/campaign_schema.yaml:42
+msgid ""
+"Frequencies (MHz, AM, comma separated) an admin's restore warning is spoken on through the "
+"srsgateway plugin. Default \"243.0,121.5\"."
+msgstr ""
 
 #. greenieboard_schema:schema;default_schema.grades.regex;(\_OK\_|OK|\(OK\)|B|\-\-|WO|C|NC|_n).grade
 #: plugins/greenieboard/schemas/greenieboard_schema.yaml:94
@@ -3273,6 +3314,13 @@ msgstr ""
 msgid "Keeps the number of blue and red players balanced."
 msgstr "Mantiene bilanciato il numero di giocatori blu e rossi."
 
+#. srsgateway_schema:schema;element_schema.api_key
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:31
+msgid ""
+"Key sent in the X-API-Key header. Leave it out to read it from the secret store (key "
+"srsgateway_api_key)."
+msgstr ""
+
 #. webservice_schema:DEFAULT.session.secret
 #: services/webservice/schemas/webservice_schema.yaml:167
 msgid "Key that signs the session cookie; unset picks a random one."
@@ -3371,6 +3419,16 @@ msgstr "Consente al bot di riscrivere le missioni al volo senza riavvio."
 #: extensions/realweather/schemas/realweather_schema.yaml:454
 msgid "Let the custom provider override fetched weather."
 msgstr "Consente al provider personalizzato di sovrascrivere il meteo scaricato."
+
+#. veafpilots_schema:DEFAULT.roles.regex;(.+)
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:45
+msgid "Level given by this role."
+msgstr ""
+
+#. veafpilots_schema:DEFAULT.exceptions.regex;(.+).level
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:70
+msgid "Level written in the file, whatever the roles say."
+msgstr ""
 
 #. houndtts_schema:schema;houndtts_schema.provider.LibreTranslate.api_key
 #: extensions/houndtts/schemas/houndtts_schema.yaml:205
@@ -4275,6 +4333,11 @@ msgstr "Nome mostrato per l'estensione Olympus nell'embed di stato del server."
 msgid "Name shown for this instance's LotAtc entry in the status embed."
 msgstr "Nome mostrato per la voce LotAtc di questa istanza nell'embed di stato."
 
+#. veafpilots_schema:DEFAULT.exceptions.regex;(.+).name
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:64
+msgid "Name written in the file. Default is the member's Discord name."
+msgstr ""
+
 #. webservice_schema:DEFAULT.sites.regex;(.+).nav
 #: services/webservice/schemas/webservice_schema.yaml:447
 msgid "Nav page ids the site offers, in order."
@@ -4540,6 +4603,11 @@ msgstr "Inserisci nella watchlist solo i giocatori corrispondenti."
 msgid "Only show the command output to the caller."
 msgstr "Mostra l'output del comando solo a chi lo esegue."
 
+#. campaign_schema:DEFAULT.instances
+#: plugins/campaign/schemas/campaign_schema.yaml:16
+msgid "Only these instances are searched. Default, all the instances of the node."
+msgstr ""
+
 #. realweather_schema:schema;instance_realweather_schema.api.openmeteo
 #. realweather_schema:schema;node_realweather_schema.api.openmeteo
 #: extensions/realweather/schemas/realweather_schema.yaml:224
@@ -4782,6 +4850,11 @@ msgstr "Password che proteggono i ruoli Olympus."
 #: schemas/presets_schema.yaml:16
 msgid "Path of a file or directory copied into the mission."
 msgstr "Percorso di un file o di una cartella copiati nella missione."
+
+#. veafpilots_schema:DEFAULT.file
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:20
+msgid "Path of the pilots file the VEAF hook reads; environment variables and ~ are expanded."
+msgstr ""
 
 #. nodes_schema:regex;(.+).DCS.installation
 #: schemas/nodes_schema.yaml:293
@@ -5128,6 +5201,12 @@ msgstr "Porta del server NUT."
 msgid "Port of the Olympus audio backend WebSocket."
 msgstr "Porta del WebSocket del backend audio di Olympus."
 
+#. srsgateway_schema:schema;element_schema.srs_port
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:59
+#, fuzzy
+msgid "Port of the SRS server of this instance, when the SRS extension does not give it."
+msgstr "Obsoleto: l'indirizzo del server SRS viene preso dall'estensione SRS."
+
 #. cloud_schema:DEFAULT.port
 #: plugins/cloud/schemas/cloud_schema.yaml:46
 msgid "Port of the cloud service."
@@ -5436,6 +5515,13 @@ msgstr "Pattern regex dei file di script esclusi dal rilevamento degli errori di
 #: extensions/loganalyser/schemas/loganalyser_schema.yaml:45
 msgid "Regular expression matching file names to ignore."
 msgstr "Espressione regolare che individua i nomi di file da ignorare."
+
+#. campaign_schema:DEFAULT.folders_exclude
+#: plugins/campaign/schemas/campaign_schema.yaml:23
+msgid ""
+"Regular expression; a Saves sub-folder whose name matches is not a campaign (backup folders for "
+"instance)."
+msgstr ""
 
 #. servers_schema:schema;settings_schema.require_pure_models
 #: schemas/servers_schema.yaml:65
@@ -5976,6 +6062,11 @@ msgstr ""
 msgid "Seconds survived after being shot at that grant no kill."
 msgstr "Secondi di sopravvivenza dopo essere stato colpito che non assegnano alcuna kill."
 
+#. srsgateway_schema:schema;element_schema.transponders_timeout
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:53
+msgid "Seconds the campaign's live route waits for the gateway's transponders. Default 2."
+msgstr ""
+
 #. voting_schema:schema;element_schema.time
 #: plugins/voting/schemas/voting_schema.yaml:70
 msgid "Seconds the voting stays open for players."
@@ -6013,6 +6104,11 @@ msgstr ""
 msgid "Seconds to wait for repair after ejecting without being hit."
 msgstr "Secondi di attesa per la riparazione dopo l'espulsione senza essere stati colpiti."
 
+#. srsgateway_schema:schema;element_schema.timeout
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:47
+msgid "Seconds to wait for the gateway's answer before giving up. Default 10."
+msgstr ""
+
 #. nodes_schema:regex;(.+).cluster.heartbeat_timeout
 #: schemas/nodes_schema.yaml:115
 msgid "Seconds without a heartbeat before a node is considered dead."
@@ -6036,6 +6132,16 @@ msgstr "Chiave del secret store che contiene il client secret; prevale sul valor
 msgid "Section applied to all of your DCS servers."
 msgstr "Sezione applicata a tutti i tuoi server DCS."
 
+#. campaign_schema:DEFAULT
+#: plugins/campaign/schemas/campaign_schema.yaml:7
+msgid "Section applied to the whole bot; every route reads the node's instances."
+msgstr ""
+
+#. veafpilots_schema:DEFAULT
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:7
+msgid "Section applied to the whole bot; the pilots file is shared by every server."
+msgstr ""
+
 #. cloud_schema:DEFAULT.register
 #: plugins/cloud/schemas/cloud_schema.yaml:62
 msgid "Send anonymous usage statistics to the cloud service."
@@ -6044,6 +6150,11 @@ msgstr "Invia statistiche d'uso anonime al servizio cloud."
 #. webservice_schema:DEFAULT.auth.discord.auto_start
 #: services/webservice/schemas/webservice_schema.yaml:771
 msgid "Send anonymous visitors straight into Discord sign-in."
+msgstr ""
+
+#. srsgateway_schema:schema;element_schema.enabled
+#: plugins/srsgateway/schemas/srsgateway_schema.yaml:19
+msgid "Send the mission's SRS messages to the gateway. Default true."
 msgstr ""
 
 #. webservice_schema:DEFAULT.debug
@@ -6576,6 +6687,11 @@ msgstr "Testo mostrato al giocatore punito come motivazione."
 msgid "Text templates for credit-related in-game messages."
 msgstr "Modelli di testo per i messaggi in gioco relativi ai crediti."
 
+#. campaign_schema:DEFAULT.history.discord_channel
+#: plugins/campaign/schemas/campaign_schema.yaml:51
+msgid "The Discord channel of the restore warning. Default, the server's events channel."
+msgstr ""
+
 #. webservice_schema:DEFAULT.sites.regex;(.+).layout.squadrons
 #: services/webservice/schemas/webservice_schema.yaml:547
 msgid "The Squadrons page's presentation — a grid of cards, or one dense table."
@@ -6694,6 +6810,12 @@ msgstr "La metà Discord opzionale del desk dei ticket."
 msgid "The red-side controller grant, the mirror of ``blue``."
 msgstr ""
 
+#. campaign_schema:DEFAULT.history.warn_message
+#: plugins/campaign/schemas/campaign_schema.yaml:47
+#, python-brace-format
+msgid "The restore warning; {time} is replaced by the time left (DCS text, SRS guard, Discord)."
+msgstr ""
+
 #. tickets_schema:schema;tickets_discord_schema.access_roles
 #: plugins/tickets/schemas/tickets_schema.yaml:86
 msgid "The roles that may read and close a ticket in Discord."
@@ -6702,6 +6824,13 @@ msgstr "I ruoli che possono leggere e chiudere un ticket in Discord."
 #. radar_schema:schema;element_schema.viewers.f10_fallback
 #: services/radar/schemas/radar_schema.yaml:117
 msgid "The rule applied when the mission enforces no F10 view."
+msgstr ""
+
+#. campaign_schema:DEFAULT.history
+#: plugins/campaign/schemas/campaign_schema.yaml:32
+msgid ""
+"The save history (FEAT-CAMPAIGN-SAVE-HISTORY). Without directory, no copy is taken and no restore"
+" runs."
 msgstr ""
 
 #. webservice_schema:DEFAULT.sites.regex;(.+).sections.season
@@ -6842,6 +6971,11 @@ msgstr ""
 #. radar_schema:schema;element_schema.weapons
 #: services/radar/schemas/radar_schema.yaml:61
 msgid "Transient objects (missiles, bombs, projectiles)."
+msgstr ""
+
+#. veafpilots_schema:DEFAULT.exceptions
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:50
+msgid "UCID to entry; an exception always wins over the level the roles give."
 msgstr ""
 
 #. menus_schema:schema;command_menu_element.ucid
@@ -7603,6 +7737,13 @@ msgstr "Scrivi l'output di DCS-SR-ExternalAudio nel registro del bot."
 #: extensions/realweather/schemas/realweather_schema.yaml:252
 msgid "Write the Real Weather output to the bot log."
 msgstr "Scrivi l'output di Real Weather nel registro del bot."
+
+#. veafpilots_schema:DEFAULT.dry_run
+#: plugins/veafpilots/schemas/veafpilots_schema.yaml:25
+msgid ""
+"Write to dry_run_file instead of file, and log what the real file would gain and lose. Default "
+"true."
+msgstr ""
 
 #. commands_schema:commands
 #: plugins/commands/schemas/commands_schema.yaml:100
