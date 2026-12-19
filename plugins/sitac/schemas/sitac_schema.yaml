@@ -1,0 +1,60 @@
+schema;instance_schema:
+  type: map
+  func: is_node
+  nullable: false
+  desc: Applies to one instance only.
+  mapping:
+    regex;(.+):
+      include: 'element_schema'
+
+schema;element_schema:
+  type: map
+  func: is_element
+  nullable: false
+  desc: Applies to every instance.
+  mapping:
+    enabled:
+      type: bool
+      nullable: false
+      desc: Answer the SITAC's Discord and chat commands for this server. Default true.
+      example: "true"
+    url:
+      type: str
+      nullable: false
+      range: {min: 1}
+      desc: Base URL of the VEAF website; /api/sitac-bot/<action> is added to it.
+      example: "https://www.veaf.org"
+    api_key:
+      type: str
+      nullable: false
+      range: {min: 1}
+      desc: Key sent in the X-API-Key header (the website's SITAC_BOT_KEY). Leave it out to read it from the secret store (key sitac_bot_api_key).
+      example: "<the website's SITAC_BOT_KEY>"
+    timeout:
+      type: float
+      nullable: false
+      range: {min: 1}
+      desc: Seconds to wait for the website's answer before giving up. Default 10.
+      example: "10"
+    site_server:
+      type: str
+      nullable: false
+      range: {min: 1}
+      desc: Name of this server on the website (its « Nom DCSServerBot »), when it is not the server's display name in the bot.
+      example: "VEAF Privé 1"
+
+type: map
+func: check_main_structure
+nullable: false
+mapping:
+  DEFAULT:
+    include: 'element_schema'
+  commands:
+    include: 'commands_schema'
+  chat_commands:
+    include: 'chat_commands_schema'
+  regex;(.+):
+    type: any
+    func: any_of
+    nullable: false
+    enum: ['element_schema', 'instance_schema']
