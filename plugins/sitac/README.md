@@ -13,10 +13,7 @@ Saving, starting, stopping and marking need the website's role `ROLE_SITAC_RECOR
 
 The bot's chat prefix is `-` on the VEAF servers (`chat_command_prefix` in `main.yaml`): `/` belongs to the VEAF scripts.
 The command is `-rec`; no other plugin of the bot, nor the bot itself, uses that name.
-
-The command was `-sitac` until 2026-12-19 (`sitac` names the map, not the recorder).
-`-sitac …` still works the same way until 2027-01-19, hidden from `-help`, and every answer adds the line « La commande s'appelle désormais -rec. ».
-Remove the alias after 2027-01-19 (the `sitac` chat command in `listener.py`).
+The command was `-sitac` until 2026-12-19 (`sitac` names the map, not the recorder); the old name is not kept.
 
 | Typed in the chat | What it does |
 |---|---|
@@ -44,7 +41,7 @@ The website finds the player by his UCID (the DCS player linked to a website acc
 | `/rec mark server:<server> text:<text>` | Puts a mark in the timeline (80 characters at most) |
 
 The answer is visible to the member who ran the command only.
-The group was `/sitac` until 2026-12-19; it is gone, not kept as an alias: two identical groups would clutter the slash menu.
+The group was `/sitac` until 2026-12-19; the bot's sync of its commands drops it.
 The website finds the member by his verified DCS player (`/linkme`), else by his Discord id: a member who logs in to the website with Discord is found even without a DCS player.
 
 ### What the website receives
@@ -80,7 +77,7 @@ DEFAULT:
 The website knows each server by its « Nom DCSServerBot » (admin page Serveurs), which must be the bot's display name of the server (`server.name`).
 Without `url` or a key, every command answers « not configured » and logs a warning.
 
-The chat command can be renamed, disabled or restricted to Discord roles like any other, with `chat_commands` at the top of `sitac.yaml`, under the key `rec` (the key `sitac` now reaches the old name's alias).
+The chat command can be renamed, disabled or restricted to Discord roles like any other, with `chat_commands` at the top of `sitac.yaml`, under the key `rec`.
 
 ### The key
 

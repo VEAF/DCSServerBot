@@ -117,7 +117,6 @@ class Sitac(Plugin[SitacListener]):
 
     # -------------------------------------------------------------------------------- Discord
 
-    # `/sitac` until 2026-12-19: Discord drops the old group at the next sync of the bot's commands
     rec = Group(name="rec", description="Enregistrement de la SITAC sur le site VEAF")
 
     async def _answer(self, interaction: discord.Interaction, server: Server, action: str,

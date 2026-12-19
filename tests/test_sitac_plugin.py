@@ -111,9 +111,8 @@ def make_listener(plugin: Sitac) -> SitacListener:
     return listener
 
 
-async def run_chat(listener: SitacListener, player: FakePlayer, params: list[str], server=None,
-                   command: str = "rec") -> None:
-    await getattr(SitacListener, command)(listener, server or make_server(), player, params)
+async def run_chat(listener: SitacListener, player: FakePlayer, params: list[str], server=None) -> None:
+    await SitacListener.rec(listener, server or make_server(), player, params)
     if listener._tasks:
         await asyncio.gather(*listener._tasks)
 
@@ -516,51 +515,13 @@ async def test_a_blank_mark_from_discord_is_refused(site):
     assert interaction.response.messages == [(EMPTY_MARK, {"ephemeral": True})]
 
 
-# --- the command renamed: -rec and /rec, -sitac kept until 2027-01-19 ---------------------------------------------------
 
-NOTICE = "La commande s'appelle désormais -rec."
-
-
-async def test_the_chat_command_is_rec_and_sitac_is_a_hidden_alias():
-    commands = SitacListener.__chat_commands__
-    assert set(commands) == {"rec", "sitac"}
-    assert not commands["rec"].hidden
-    assert commands["sitac"].hidden
+# --- the command renamed -rec and /rec on 2026-12-19 (`sitac` names the map), no alias kept ---------------------------
 
 
-@pytest.mark.parametrize(("params", "action"), [([], "status"), (["save", "15"], "save"), (["stop"], "stop"),
-                                                (["marque", "toto"], "mark")])
-async def test_the_old_chat_command_still_works_and_tells_the_new_name(site, params, action):
-    # GIVEN a configured plugin
-    plugin = make_plugin({"url": site.url, "api_key": KEY})
-    player = FakePlayer()
-
-    # WHEN the player types the old command
-    await run_chat(make_listener(plugin), player, params, command="sitac")
-    await close(plugin)
-
-    # THEN the website is asked as with -rec, and the answer tells him the new name
-    [request] = site.requests
-    assert request["action"] == action
-    assert player.chat == [f"ok {action}\n{NOTICE}"]
-
-
-@pytest.mark.parametrize(("params", "first"), [(["record"], "-rec : état"), (["mark"], f"{EMPTY_MARK} -rec mark")])
-async def test_the_old_chat_command_tells_the_new_name_without_asking_the_website(site, params, first):
-    plugin = make_plugin({"url": site.url, "api_key": KEY})
-    player = FakePlayer()
-    await run_chat(make_listener(plugin), player, params, command="sitac")
-    assert site.requests == []
-    [message] = player.chat
-    assert message.startswith(first) and message.endswith(f"\n{NOTICE}")
-
-
-async def test_the_new_chat_command_does_not_tell_the_notice(site):
-    plugin = make_plugin({"url": site.url, "api_key": KEY})
-    player = FakePlayer()
-    await run_chat(make_listener(plugin), player, [])
-    await close(plugin)
-    assert player.chat == ["ok status"]
+async def test_the_chat_command_is_rec_and_sitac_is_no_longer_handled():
+    assert set(SitacListener.__chat_commands__) == {"rec"}
+    assert not any("sitac" in command.aliases for command in SitacListener.__chat_commands__.values())
 
 
 async def test_the_discord_group_is_rec():
