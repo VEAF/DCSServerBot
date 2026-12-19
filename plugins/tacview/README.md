@@ -40,6 +40,13 @@ recordings. A name no table knows, or a nick two UCIDs carried, is stored with a
 and the name untouched. An installation without the mission plugin has no `players`/`players_hist`
 to ask: the index still runs there and leaves the UCID empty.
 
+The REST API reads this index (`GET /api/v1/replays` and `GET /api/v1/replays/{recording_id}`).
+A recording row carries three times.
+`recording_time` is the wall clock the ACMI says the recording started at; `reference_time` is the recording's own time zero, the fallback when `recording_time` is missing.
+Both are naive ISO strings in UTC (`2026-12-19T12:01:00`).
+`mtime` is the file's last write, in epoch seconds (a number), taken when the file was indexed: the end of the recording.
+`duration` is Tacview's recorded flight time and leaves the pauses out, so start + `duration` does not give the end; `mtime` does.
+
 Configuration, enablement and the interval live in the service: see
 [services/tacview/README.md](../../services/tacview/README.md). The tables stay plugin-owned
 (`plugins/tacview/db/tables.sql`): the plugin creates them through its migration, the service only

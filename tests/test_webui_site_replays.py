@@ -276,8 +276,8 @@ class StubPool:
 
 #: Every column of a recording row the page code may read. A double that hands one over that the
 #: statement does not select is worse than no double: it hides a missing column until production.
-RECORDING_COLUMNS = ("id", "node_name", "server_name", "root", "path", "size", "duration", "title",
-                     "reference_time", "recording_time", "data_source", "data_recorder")
+RECORDING_COLUMNS = ("id", "node_name", "server_name", "root", "path", "size", "mtime", "duration",
+                     "title", "reference_time", "recording_time", "data_source", "data_recorder")
 
 
 def _columns(row: dict, statement: str) -> dict:
@@ -1720,3 +1720,22 @@ async def test_the_list_carries_no_window_and_the_total_is_its_own_statement(bus
     assert count_params["pilot"] == list_params["pilot"] == "viper"
     assert count_params["servers"] == list_params["servers"], "one scope for both statements"
 
+
+# ------------------------------------------------------------------ when the recording ended
+
+@pytest.mark.asyncio
+async def test_list_and_detail_carry_the_file_s_last_write_as_mtime():
+    """``mtime`` reaches the list and the detail as the column holds it: epoch seconds, a number.
+
+    A recording's ``duration`` leaves the pauses out, so start + duration does not say when the run
+    ended; the file's last write does. The website turns the number into its own naive UTC time.
+    """
+    last_write = 1797637500.0  # 2026-12-18 23:45:00 UTC
+    pool = StubPool(recordings=[{**_rec(7), "mtime": last_write}])
+    site = types.SimpleNamespace(servers=frozenset({"Root-1"}))
+
+    listed = await site_reads.replay_recordings(site, pool)
+    detail = await site_reads.replay_recording(site, pool, 7)
+
+    assert [row["mtime"] for row in listed["rows"]] == [last_write]
+    assert detail["recording"]["mtime"] == last_write

@@ -176,6 +176,9 @@ async def list_replay_recordings(ctx: Any, pilot: str = "", server_name: str = "
     clamped to 0..:data:`REPLAY_OFFSET_MAX`. Both reach the statement the site read carries, so one
     call is one bounded page.
 
+    Each row carries ``mtime``, the file's last write in epoch seconds: the recording's end.
+    ``duration`` leaves the pauses out, so the start plus ``duration`` does not say when it ended.
+
     Returns ``{rows, total, offset, limit, indexed}``. An empty page is a success with ``rows: []``
     and ``total`` 0 — a state, not an absence; ``indexed`` is false on an installation whose
     database carries no replay index at all.
