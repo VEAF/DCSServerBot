@@ -15,6 +15,16 @@ WORDS = {
     'start': 'start',
     'stop': 'stop',
 }
+#: the words of the mark, whose text is the rest of the line
+MARK_WORDS = ('mark', 'marque')
+#: the longest mark the website keeps; a longer text is cut
+MAX_MARK = 80
+EMPTY_MARK = "Il manque le texte de la marque."
+
+
+def mark_text(text: str) -> str:
+    """The text of a mark as the website gets it: blanks collapsed, at most MAX_MARK characters; '' when empty."""
+    return ' '.join(' '.join(text.split())[:MAX_MARK].split())
 
 
 def parse(params: list[str], max_minutes: int) -> tuple[str, int | None] | None:
@@ -46,26 +56,40 @@ class SitacListener(EventListener["Sitac"]):
         return (f"{command} : état de l'enregistrement de la SITAC\n"
                 f"{command} save <minutes> : sauvegarde les dernières minutes de vol\n"
                 f"{command} start [minutes] : démarre le magnétoscope (avec les dernières minutes de vol)\n"
-                f"{command} stop : arrête le magnétoscope")
+                f"{command} stop : arrête le magnétoscope\n"
+                f"{command} mark <texte> : pose une marque dans la timeline de l'enregistrement")
 
-    @chat_command(name="sitac", usage="[save <min> | start [min] | stop]",
-                  help="enregistrement de la SITAC : état, sauvegarde, magnétoscope")
+    @chat_command(name="sitac", usage="[save <min> | start [min] | stop | mark <texte>]",
+                  help="enregistrement de la SITAC : état, sauvegarde, magnétoscope, marque")
     async def sitac(self, server: Server, player: Player, params: list[str]):
-        parsed = parse(params or [], MAX_MINUTES)
+        params = params or []
+        if params and params[0].casefold() in MARK_WORDS:
+            text = mark_text(' '.join(params[1:]))
+            if not text:
+                await player.sendChatMessage(f"{EMPTY_MARK} {self.prefix}{self.sitac.name} mark <texte>")
+                return
+            self._spawn(self._ask(server, player, 'mark', text=text))
+            return
+        parsed = parse(params, MAX_MINUTES)
         if parsed is None:
             await player.sendChatMessage(self.usage())
             return
         action, minutes = parsed
         # the website may take a few seconds: the chat goes on meanwhile
-        task = asyncio.create_task(self._ask(server, player, action, minutes))
+        self._spawn(self._ask(server, player, action, minutes=minutes))
+
+    def _spawn(self, coroutine) -> None:
+        task = asyncio.create_task(coroutine)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _ask(self, server: Server, player: Player, action: str, minutes: int | None) -> None:
+    async def _ask(self, server: Server, player: Player, action: str, *, minutes: int | None = None,
+                   text: str | None = None) -> None:
         try:
             member = player.member if player.verified else None
             message = await self.plugin.call(server, action, ucid=player.ucid,
-                                             discord_id=member.id if member else None, minutes=minutes)
+                                             discord_id=member.id if member else None, minutes=minutes,
+                                             text=text)
             await player.sendChatMessage(message)
         except Exception as ex:  # a background task: nobody else would see it
             self.log.exception(ex)

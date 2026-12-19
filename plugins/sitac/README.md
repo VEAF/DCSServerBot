@@ -2,10 +2,10 @@
 
 VEAF-specific plugin: it drives the recording of the VEAF website's campaign map (the SITAC) from Discord and from the DCS in-game chat (VMCT FEAT-SITAC-FLIGHT-RECORDING, ticket 05).
 The website records a rolling memory of the last two hours of flight on each recorded server, and a recorder (« magnétoscope ») started and stopped by hand.
-This plugin lets a pilot save the last minutes of that memory, start and stop the recorder, and read the state, without opening the website.
+This plugin lets a pilot save the last minutes of that memory, start and stop the recorder, read the state, and put a mark in the timeline (VMCT ticket 07), without opening the website.
 
 The bot decides nothing: it names the server and the player who typed the command, and the website acts in the name of the account linked to that player, with that account's roles.
-Saving, starting and stopping need the website's role `ROLE_SITAC_RECORDER` (or `ROLE_ADMIN`); the state is open to everyone.
+Saving, starting, stopping and marking need the website's role `ROLE_SITAC_RECORDER` (or `ROLE_ADMIN`); the state is open to everyone.
 
 ## The commands
 
@@ -21,8 +21,10 @@ The command is `-sitac`; no other plugin of the bot uses that name.
 | `-sitac start` | Starts the recorder; it stops by itself 30 minutes after the player who started it left the server |
 | `-sitac start <minutes>` | The same, beginning with the last `<minutes>` of flight of the memory |
 | `-sitac stop` | Stops the recorder; the recording is saved |
+| `-sitac mark <text>` (or `marque`) | Puts a mark `<text>` in the timeline, with the player's name; the website refuses it while the server's memory is paused (nobody in a slot) |
 
 Anything else gets the list of these commands in the chat.
+The text of a mark is the rest of the line, blanks collapsed, cut at 80 characters; `-sitac mark` alone is refused in the chat, without asking the website.
 The answer comes in the chat, to the player only, after the website answered (a few seconds at most): the chat is not held meanwhile.
 
 The website finds the player by his UCID (the DCS player linked to a website account), else by his Discord id when the bot knows a verified link (`/linkme`).
@@ -35,9 +37,15 @@ The website finds the player by his UCID (the DCS player linked to a website acc
 | `/sitac save server:<server> minutes:<minutes>` | Saves the last minutes of flight |
 | `/sitac start server:<server> [minutes:<minutes>]` | Starts the recorder, optionally with the last minutes of the memory |
 | `/sitac stop server:<server>` | Stops the recorder |
+| `/sitac mark server:<server> text:<text>` | Puts a mark in the timeline (80 characters at most) |
 
 The answer is visible to the member who ran the command only.
 The website finds the member by his verified DCS player (`/linkme`), else by his Discord id: a member who logs in to the website with Discord is found even without a DCS player.
+
+### What the website receives
+
+Every command posts a JSON body: `server` (the server's name on the website), `ucid` and/or `discord_id` (a string), and `minutes` for `save` and `start` when given.
+A mark adds `text`, for instance `{"server": "VEAF Privé 1", "ucid": "…", "discord_id": "…", "text": "toto"}` to `/api/sitac-bot/mark`.
 
 ### The answers
 
@@ -58,7 +66,7 @@ DEFAULT:
 
 | Key | Meaning |
 |---|---|
-| `url` | Base URL of the website; the plugin posts to `<url>/api/sitac-bot/<status\|save\|start\|stop>` |
+| `url` | Base URL of the website; the plugin posts to `<url>/api/sitac-bot/<status\|save\|start\|stop\|mark>` |
 | `api_key` | The website's `SITAC_BOT_KEY`; better in the secret store (below) |
 | `timeout` | Seconds to wait for the website; default 10 |
 | `site_server` | The server's name on the website, per instance, when it is not the bot's display name of the server |

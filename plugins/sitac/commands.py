@@ -9,7 +9,7 @@ from discord import app_commands
 from services.bot import DCSServerBot
 from typing import Type
 
-from .listener import MAX_MINUTES, SitacListener
+from .listener import EMPTY_MARK, MAX_MARK, MAX_MINUTES, SitacListener, mark_text
 
 #: the secret store key of the site's key, used when the plugin's yaml has no api_key
 SECRET_KEY = 'sitac_bot_api_key'
@@ -25,7 +25,7 @@ UNEXPECTED = "Le site VEAF a répondu de façon inattendue : préviens un admini
 
 class Sitac(Plugin[SitacListener]):
     """Drives the SITAC's recording on the VEAF website (save from the memory, start and stop the recorder, the
-    state) from Discord and the DCS chat. The website checks who may: the bot only names the server and the player."""
+    state, a mark in the timeline) from Discord and the DCS chat. The website checks who may: the bot only names the server and the player."""
 
     def __init__(self, bot: DCSServerBot, eventlistener: Type[SitacListener] = None):
         super().__init__(bot, eventlistener)
@@ -63,7 +63,7 @@ class Sitac(Plugin[SitacListener]):
     # -------------------------------------------------------------------------------- the call
 
     async def call(self, server: Server, action: str, *, ucid: str | None = None, discord_id: int | None = None,
-                   minutes: int | None = None) -> str:
+                   minutes: int | None = None, text: str | None = None) -> str:
         """Ask the website for *action* in the name of the player, and give back what to tell him.
 
         Never raises: a website down, a key refused or an unexpected answer become a message, and a line in the log
@@ -81,6 +81,8 @@ class Sitac(Plugin[SitacListener]):
             body['discord_id'] = str(discord_id)
         if minutes is not None:
             body['minutes'] = minutes
+        if text is not None:
+            body['text'] = text
         timeout = aiohttp.ClientTimeout(total=float(config.get('timeout', DEFAULT_TIMEOUT)))
         try:
             async with self.session.post(f"{url}/api/sitac-bot/{action}", json=body, headers={'X-API-Key': key},
@@ -118,11 +120,12 @@ class Sitac(Plugin[SitacListener]):
     sitac = Group(name="sitac", description="Enregistrement de la SITAC sur le site VEAF")
 
     async def _answer(self, interaction: discord.Interaction, server: Server, action: str,
-                      minutes: int | None = None) -> None:
+                      minutes: int | None = None, text: str | None = None) -> None:
         # noinspection PyUnresolvedReferences
         await interaction.response.defer(ephemeral=True, thinking=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user, verified=True)
-        message = await self.call(server, action, ucid=ucid, discord_id=interaction.user.id, minutes=minutes)
+        message = await self.call(server, action, ucid=ucid, discord_id=interaction.user.id, minutes=minutes,
+                                  text=text)
         await interaction.followup.send(message, ephemeral=True)
 
     @sitac.command(name='status', description="L'état de l'enregistrement de la SITAC d'un serveur")
@@ -152,6 +155,19 @@ class Sitac(Plugin[SitacListener]):
     async def stop(self, interaction: discord.Interaction,
                    server: app_commands.Transform[Server, utils.ServerTransformer]):
         await self._answer(interaction, server, 'stop')
+
+    @sitac.command(name='mark', description="Pose une marque dans la timeline de l'enregistrement de la SITAC")
+    @app_commands.guild_only()
+    @app_commands.describe(text=f"Le texte de la marque ({MAX_MARK} caractères au plus)")
+    async def mark(self, interaction: discord.Interaction,
+                   server: app_commands.Transform[Server, utils.ServerTransformer],
+                   text: app_commands.Range[str, 1, MAX_MARK]):
+        text = mark_text(text)
+        if not text:
+            # noinspection PyUnresolvedReferences
+            await interaction.response.send_message(EMPTY_MARK, ephemeral=True)
+            return
+        await self._answer(interaction, server, 'mark', text=text)
 
 
 async def setup(bot: DCSServerBot):
