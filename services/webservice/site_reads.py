@@ -3970,7 +3970,7 @@ REPLAY_RECORDED_AT = "COALESCE(r.recording_time, r.reference_time)"
 #: the columns one recording row carries on the list and the detail page alike. ``aircraft`` is the
 #: count of that recording's own rows, read for the page's rows only through the recording's index.
 _REPLAY_COLUMNS = """
-       r.id, r.node_name, r.server_name, r.path, r.size, r.duration, r.title,
+       r.id, r.node_name, r.server_name, r.path, r.size, r.mtime, r.duration, r.title,
        r.reference_time, r.recording_time, r.data_source, r.data_recorder,
        (SELECT COUNT(*) FROM tacview_aircraft a WHERE a.recording_id = r.id) AS aircraft
 """
