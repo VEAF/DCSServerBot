@@ -34,6 +34,11 @@ def rows():
     yield from _v1_rows.__wrapped__()
 
 
+#: Upstream's 49 legacy paths, plus the VEAF ones: 4 log routes (/node/logs, /node/log, /instance/logs,
+#: /instance/log) and 10 site statistics routes (/stats/...).
+LEGACY_PATH_COUNT = 49 + 4 + 10
+
+
 def app_paths(app: FastAPI) -> list[str]:
     """Every path the app answers, through the include wrappers."""
     return [route.path for route in permissions._walk_routes(app)]
@@ -109,11 +114,11 @@ def test_an_absent_or_true_key_registers_the_legacy_routes_as_before(rows, confi
 def test_the_default_surface_is_the_one_shipped_and_the_v1_rows_compare_by_path(rows):
     """The legacy surface's size on a default mount, recorded so a silent shrink is visible.
 
-    49 distinct paths: a set, so a path served by two methods counts once.
+    LEGACY_PATH_COUNT distinct paths: a set, so a path served by two methods counts once.
     """
     app, _ = mount(dict(OPEN_LOCAL))
 
-    assert len(legacy_paths(app)) == 49, sorted(legacy_paths(app))
+    assert len(legacy_paths(app)) == LEGACY_PATH_COUNT, sorted(legacy_paths(app))
     assert api_paths(app) == {f"{api_v1.PREFIX}{row.path}" for row in rows}
 
 
@@ -149,7 +154,7 @@ def test_a_second_registration_rereads_the_switch_in_both_directions(rows, caplo
     """A reload reads the key again: off removes the surface, on brings all of it back."""
     config = dict(OPEN_LOCAL)
     app, api = mount(config)
-    assert len(legacy_paths(app)) == 49
+    assert len(legacy_paths(app)) == LEGACY_PATH_COUNT
 
     api.locals[DEFAULT_TAG]["legacy"] = {"enabled": False}
     with caplog.at_level(logging.INFO):
@@ -162,7 +167,7 @@ def test_a_second_registration_rereads_the_switch_in_both_directions(rows, caplo
 
     api.locals[DEFAULT_TAG]["legacy"] = {"enabled": True}
     api.register_routes()
-    assert len(legacy_paths(app)) == 49
+    assert len(legacy_paths(app)) == LEGACY_PATH_COUNT
 
 
 @pytest.mark.asyncio

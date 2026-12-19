@@ -71,6 +71,8 @@ GROUP_ORDER = (
     "Instance Control",
     "Node Control",
     "Mission Control",
+    # VEAF: the site statistics routes (/stats/...) of plugins/restapi/commands.py
+    "Site Statistics",
 )
 
 #: The heading a row falls under when it states no tag. It is a defect, and the pin refuses it.

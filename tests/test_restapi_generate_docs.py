@@ -28,7 +28,8 @@ V1_GROUPS = ("Info", "Servers", "Nodes", "Mission", "Airbase", "Statistics", "Re
             "Utilities")
 
 #: The groups only the deprecated surface uses, in the order the document prints them.
-LEGACY_ONLY_GROUPS = ("Credits", "Instance Control", "Node Control", "Mission Control")
+LEGACY_ONLY_GROUPS = ("Credits", "Instance Control", "Node Control", "Mission Control",
+                      "Site Statistics")
 
 #: The ``##`` headings that are structure rather than a group.
 STRUCTURE_HEADINGS = ("Table of Contents", "Machine API v1", "Summary Overview",
