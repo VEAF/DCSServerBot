@@ -69,7 +69,7 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 | /api/v1/players/{ucid}/traps | GET | v1 | ucid: string, [limit: int], [offset: int] | One player's carrier passes, newest first, one page at a time. |
 | /api/v1/players/{ucid}/traps/{trap_id}/image | GET | v1 | ucid: string, trap_id: int | The recorded image of one player's carrier pass. |
 | /api/v1/players/{ucid}/weapons | GET | v1 | ucid: string, [period: string] | One player's weapon employment and PK over a period. |
-| /api/v1/replays | GET | v1 | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string] | One page of the replay index, newest first. |
+| /api/v1/replays | GET | v1 | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string], [hide_empty: bool] | One page of the replay index, newest first. |
 | /api/v1/replays/pilots | GET | v1 | [query: string], [limit: int] | Pilot names the recordings carry, for the index's filter. |
 | /api/v1/replays/{recording_id} | GET | v1 | recording_id: string | One recording and the aircraft it carries. |
 | /api/v1/replays/{recording_id}/download | GET | v1 | recording_id: string, [flight: string] | One recording's file, or one flight trimmed out of it. |
@@ -2830,6 +2830,7 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 | `offset` | `int` | query | No | `0` | Offset |
 | `limit` | `int` | query | No | `25` | Limit |
 | `ucid` | `string` | query | No | `''` | Ucid |
+| `hide_empty` | `bool` | query | No | `False` | Hide Empty |
 
 **Response:** `ActionResultEnvelope`
 

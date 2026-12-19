@@ -335,7 +335,7 @@ Each route, its parameters and an example answer are in [API.md](API.md#site-sta
 | Statistics | GET | /api/v1/stats/carriers | [server_name: string], [airframe: string] | The carrier board: every pilot's record and one column per pass. |
 | Statistics | GET | /api/v1/stats/carriers/{ucid} | ucid: string, [server_name: string], [offset: int] | One pilot's carrier record, one page of passes at a time. |
 | Statistics | GET | /api/v1/stats/hours | [server_name: string] | Flight time by UTC hour of day and by ISO weekday. |
-| Replays | GET | /api/v1/replays | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string] | One page of the replay index, newest first. |
+| Replays | GET | /api/v1/replays | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string], [hide_empty: bool] | One page of the replay index, newest first. |
 | Replays | GET | /api/v1/replays/pilots | [query: string], [limit: int] | Pilot names the recordings carry, for the index's filter. |
 | Replays | GET | /api/v1/replays/{recording_id} | recording_id: string | One recording and the aircraft it carries. |
 | Replays | GET | /api/v1/replays/{recording_id}/download | recording_id: string, [flight: string] | One recording's file, or one flight trimmed out of it. |

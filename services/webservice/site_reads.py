@@ -4086,8 +4086,22 @@ SELECT DISTINCT LOWER(p.name) AS name
 """
 
 
+#: A recording shorter than this many seconds holds no sortie: a mission restart leaves one every
+#: morning, a few seconds long.
+REPLAY_MIN_DURATION = 120
+
+#: The term that keeps the recordings someone flew in: long enough, and with at least one aircraft
+#: whose pilot resolved to a player (``player_ucid``). An AI-only file, or one whose humans could not
+#: be resolved, is left out with it; the caller asks for it (``hide_empty``), the default lists all.
+REPLAY_FLOWN = ("AND COALESCE(r.duration, 0) >= %(min_duration)s\n"
+                "AND EXISTS (SELECT 1 FROM tacview_aircraft a\n"
+                "             WHERE a.recording_id = r.id\n"
+                "               AND a.player_ucid IS NOT NULL)")
+
+
 def _replay_terms(site: Any, *, pilot: Any, server: Any, date_from: Any, date_to: Any,
-                  pilots: Any, ucids: Any = None) -> tuple[list[str], dict[str, Any]]:
+                  pilots: Any, ucids: Any = None,
+                  hide_empty: bool = False) -> tuple[list[str], dict[str, Any]]:
     """The optional WHERE fragments of the list statement and the parameters they bind.
 
     *pilot* is a contains term on an aircraft row's pilot (lower-cased and matched with ``STRPOS``,
@@ -4097,10 +4111,13 @@ def _replay_terms(site: Any, *, pilot: Any, server: Any, date_from: Any, date_to
     rows that carry no UCID at all — a recording indexed before the names could be resolved. *server*
     is one of the site's own server names. *date_from* / *date_to* are inclusive UTC days on the
     moment the recording was made (:data:`REPLAY_RECORDED_AT`) — the day the page prints, so a
-    filter never admits a row that shows outside the range.
+    filter never admits a row that shows outside the range. *hide_empty* adds :data:`REPLAY_FLOWN`.
     """
     terms: list[str] = []
     params: dict[str, Any] = {}
+    if hide_empty:
+        terms.append(REPLAY_FLOWN)
+        params["min_duration"] = REPLAY_MIN_DURATION
     wanted = str(server or "").strip()
     if wanted:
         terms.append("AND r.server_name = %(server)s")
@@ -4138,7 +4155,7 @@ def _replay_terms(site: Any, *, pilot: Any, server: Any, date_from: Any, date_to
 async def replay_recordings(site: Any, pool: Any, *, pilot: Any = None, server: Any = None,
                             date_from: Any = None, date_to: Any = None, pilots: Any = None,
                             ucids: Any = None, offset: Any = 0,
-                            limit: int = REPLAY_PAGE_SIZE) -> dict | None:
+                            limit: int = REPLAY_PAGE_SIZE, hide_empty: bool = False) -> dict | None:
     """One page of the site's replays, newest first, with the total of the filtered set.
 
     ``None`` on a database without the index (the tacview plugin never wrote here): the page then
@@ -4153,7 +4170,8 @@ async def replay_recordings(site: Any, pool: Any, *, pilot: Any = None, server: 
     page_offset = _offset(offset)
     size = max(int(limit), 1)
     terms, extra = _replay_terms(site, pilot=pilot, server=server, date_from=date_from,
-                                 date_to=date_to, pilots=pilots, ucids=ucids)
+                                 date_to=date_to, pilots=pilots, ucids=ucids,
+                                 hide_empty=hide_empty)
     where = {"scope": REPLAY_SCOPE, "terms": "\n".join(terms)}
     statement = _REPLAY_LIST_SQL.format(columns=columns, recorded_at=REPLAY_RECORDED_AT, **where)
     counted = _REPLAY_COUNT_SQL.format(**where)

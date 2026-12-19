@@ -755,3 +755,38 @@ async def test_the_detail_carries_each_aircrafts_player_ucid(rows):
     assert response.status_code == 200, response.text
     aircraft = response.json()["aircraft"]
     assert [(a["object_id"], a["player_ucid"]) for a in aircraft] == [(FLIGHT_OBJECT_ID, FLIGHT_UCID)]
+
+
+# ------------------------------------------------------------- the recordings nobody flew in
+
+@pytest.mark.asyncio
+async def test_hide_empty_leaves_out_short_and_unflown_recordings_in_the_page_and_its_total(rows):
+    """``hide_empty`` adds the same term to the page and to its total: paging stays right."""
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays", params={"hide_empty": "true"},
+                                    headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    ran = [(" ".join(sql.split()), params) for sql, params in pool.statements
+           if "FROM tacview_recordings r" in " ".join(sql.split())
+           and "DISTINCT server_name" not in sql]
+    assert len(ran) == 2, f"the page and its total should both run: {pool.queries()}"
+    for sql, params in ran:
+        assert "COALESCE(r.duration, 0) >= %(min_duration)s" in sql, sql
+        assert "a.player_ucid IS NOT NULL" in sql, sql
+        assert params["min_duration"] == 120
+
+
+@pytest.mark.asyncio
+async def test_without_hide_empty_every_recording_is_listed(rows):
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays", headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    assert not any("min_duration" in sql for sql in pool.queries())
