@@ -5,7 +5,8 @@ The mission (VEAF scripts, ``veafLive``: any VMCT mission, a campaign or not, VM
 sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded to ``veafLive.lease(seconds)``).  While the lease runs it sends, through
 ``dcsbot.sendBotTable``:
 
-- ``campaignLivePlayers``: ``{time, players, aircraft, weapons}``, the players' aircraft, the AI aircraft in
+- ``campaignLivePlayers``: ``{time, started, players, aircraft, weapons}`` (``time`` is the mission time,
+  ``timer.getTime()``), the players' aircraft, the AI aircraft in
   flight (the enemy's in a campaign, both sides' in any other mission) and the missiles, bombs and rocket salvos in flight (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS), every second by
   default;
 - ``campaignLiveUnits``: ``{time, pass, first, count, total, last, units}``, the ground units, a batch at a time; a
@@ -17,10 +18,14 @@ sends nothing until the bot opens a lease (``campaignRealtimeLease``, forwarded 
   outside a campaign, read once per mission and sent when the lease asks for it (VMCT FEAT-SITAC-LIVE-WEATHER);
 - ``campaignRefresh``: ``{time, captures}``, at each capture, once the save that holds it is written.
 
-Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.
+Nothing is written to disk: a bot restart forgets the feed, and the next lease starts it again.  The run's start of a
+mission that cannot read the clock (``started`` nil) is then reckoned from the first players' table: the real time less
+its mission time.  It may differ from the load time served before the restart: the mission time stops while the server
+is paused, and the load is not exactly mission time 0.
 """
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -56,6 +61,10 @@ class _Feed:
     #: the real time the bot saw the mission load: the run's start when the mission cannot read the clock (``os``
     #: sanitized)
     loaded_at: int | None = None
+    #: the run's start reckoned from the first ``campaignLivePlayers`` when the bot never saw the mission load (it
+    #: restarted while the mission ran): the real time then less the mission time the table carries (``time``,
+    #: ``timer.getTime()``).  Reckoned once and kept for the run: the website keys its contact cards on it
+    reckoned_start: int | None = None
     #: whether the mission sent a feed since it loaded: a mission without VMCT's ``veafLive`` never does
     received: bool = False
     #: the airfields and their sides (``campaignLiveAirfields``), None until the mission sends them: an older VMCT never
@@ -132,6 +141,8 @@ class LiveFeed:
         if isinstance(started, (int, float)) and not isinstance(started, bool):
             # whole seconds: the website keys its contact cards on it, an integer there
             feed.started = int(started)
+        elif feed.loaded_at is None and feed.reckoned_start is None:
+            feed.reckoned_start = self._reckon_start(data.get("time"))
         side = data.get("side")
         feed.side = side if side in ("blue", "red") else None
         feed.players = players if isinstance(players, list) else []
@@ -140,6 +151,15 @@ class LiveFeed:
         weapons = data.get("weapons")
         feed.weapons = weapons if isinstance(weapons, list) else []
         feed.players_at = self._clock()
+
+    def _reckon_start(self, mission_time: Any) -> int | None:
+        """The real time the run started, from the mission time a table carries (seconds since the run started), in
+        whole seconds; None when the table carries no usable time."""
+        if not isinstance(mission_time, (int, float)) or isinstance(mission_time, bool):
+            return None
+        if not math.isfinite(mission_time) or mission_time < 0:
+            return None
+        return int(round(self._wall() - mission_time))
 
     def on_airfields(self, instance: str, data: dict[str, Any]) -> None:
         """A ``campaignLiveAirfields`` table arrived: the map's airfields, ``{id, name, side}`` each, and the bullseyes."""
@@ -224,6 +244,6 @@ class LiveFeed:
             "airfields_weather": feed.airfields_weather if leased else None,
             **({"bullseye": feed.bullseye} if leased and feed.bullseye else {}),
             "refresh": {"seq": feed.refresh_seq, "age_seconds": age(feed.refresh_at), "captures": feed.captures},
-            "started": feed.started if feed.started is not None else feed.loaded_at,
+            "started": next((s for s in (feed.started, feed.loaded_at, feed.reckoned_start) if s is not None), None),
             "received": feed.received,
         }

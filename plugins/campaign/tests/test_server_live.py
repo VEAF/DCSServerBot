@@ -540,3 +540,48 @@ def test_an_odd_weather_message_is_no_weather(client, service):
     lease_and_weather(client, service, weather="junk", airfields={})
     body = get_live(client).json()
     assert body["weather"] is None and body["airfields_weather"] == []
+
+
+def test_a_bot_restarted_during_the_run_reckons_its_start_from_the_mission_time(client, service, wall):
+    # GIVEN a bot that never saw the mission load (it restarted while the mission ran), a mission without ``os``
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+
+    # WHEN the first players' table arrives, 3600.4 s of mission time into the run
+    wall.now = 1_765_000_000.2
+    service.feed.on_players("inst2", {"time": 3600.4, "players": [pilot("Zip", "blue")]})
+    started = get_live(client).json()["started"]
+
+    # THEN the run started an hour ago, in whole seconds
+    assert started == 1_764_996_400 and isinstance(started, int)
+
+    # AND it does not move with the next tables, whose clocks drift a little against each other
+    wall.now = 1_765_000_031.9
+    service.feed.on_players("inst2", {"time": 3631.0, "players": [pilot("Zip", "blue")]})
+    assert get_live(client).json()["started"] == started
+
+
+def test_the_start_the_mission_says_wins_over_the_reckoned_one(client, service, wall):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"time": 3600.0, "players": []})
+    service.feed.on_players("inst2", {"time": 3601.0, "started": 1_764_000_000, "players": []})
+    assert get_live(client).json()["started"] == 1_764_000_000
+
+
+def test_a_mission_loaded_after_a_restart_starts_from_its_load_again(client, service, wall):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"time": 3600.0, "players": []})
+    wall.now = 1_765_000_500.0
+    service.feed.on_mission_load("inst2")
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"time": 2.0, "players": []})
+    assert get_live(client).json()["started"] == 1_765_000_500
+
+
+@pytest.mark.parametrize("time", [None, "3600", True, -1, float("nan")])
+def test_a_table_without_a_usable_mission_time_reckons_nothing(client, service, time):
+    client.post("/serverapi/campaign/live/lease", params={"server": SERVER}, headers=HEAD)
+    service.feed.on_players("inst2", {"time": time, "players": []})
+    assert get_live(client).json()["started"] is None
+    # the next good table still gives the start
+    service.feed.on_players("inst2", {"time": 10.0, "players": []})
+    assert get_live(client).json()["started"] == 1_764_999_990
