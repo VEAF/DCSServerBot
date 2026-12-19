@@ -111,8 +111,9 @@ def make_listener(plugin: Sitac) -> SitacListener:
     return listener
 
 
-async def run_chat(listener: SitacListener, player: FakePlayer, params: list[str], server=None) -> None:
-    await SitacListener.sitac(listener, server or make_server(), player, params)
+async def run_chat(listener: SitacListener, player: FakePlayer, params: list[str], server=None,
+                   command: str = "rec") -> None:
+    await getattr(SitacListener, command)(listener, server or make_server(), player, params)
     if listener._tasks:
         await asyncio.gather(*listener._tasks)
 
@@ -183,7 +184,7 @@ async def test_a_command_that_does_not_read_gets_the_usage(site, params):
     # THEN he gets the usage, and the website is not asked
     assert site.requests == []
     [usage] = player.chat
-    assert "-sitac save <minutes>" in usage and "-sitac stop" in usage
+    assert "-rec save <minutes>" in usage and "-rec stop" in usage
 
 
 async def test_parse_reads_nothing_as_the_state():
@@ -200,7 +201,7 @@ async def test_the_chat_does_not_wait_for_the_website(site):
     player = FakePlayer()
 
     # WHEN the player types the command
-    await asyncio.wait_for(SitacListener.sitac(listener, make_server(), player, ["stop"]), timeout=0.2)
+    await asyncio.wait_for(SitacListener.rec(listener, make_server(), player, ["stop"]), timeout=0.2)
 
     # THEN the command returns at once, and the answer comes later
     assert player.chat == []
@@ -440,7 +441,7 @@ async def test_an_empty_mark_is_refused_in_the_chat(site, params):
 
     # THEN he is told what is missing, and the website is not asked
     assert site.requests == []
-    assert player.chat == [f"{EMPTY_MARK} -sitac mark <texte>"]
+    assert player.chat == [f"{EMPTY_MARK} -rec mark <texte>"]
 
 
 async def test_the_websites_refusal_of_a_mark_is_shown(site):
@@ -468,7 +469,7 @@ async def test_the_usage_names_the_mark(site):
     plugin = make_plugin({"url": site.url, "api_key": KEY})
     player = FakePlayer()
     await run_chat(make_listener(plugin), player, ["record"])
-    assert "-sitac mark <texte>" in player.chat[0]
+    assert "-rec mark <texte>" in player.chat[0]
 
 
 class _ResponseWithMessage(_Response):
@@ -513,3 +514,56 @@ async def test_a_blank_mark_from_discord_is_refused(site):
     # THEN he is told what is missing, and the website is not asked
     assert site.requests == []
     assert interaction.response.messages == [(EMPTY_MARK, {"ephemeral": True})]
+
+
+# --- the command renamed: -rec and /rec, -sitac kept until 2027-01-19 ---------------------------------------------------
+
+NOTICE = "La commande s'appelle désormais -rec."
+
+
+async def test_the_chat_command_is_rec_and_sitac_is_a_hidden_alias():
+    commands = SitacListener.__chat_commands__
+    assert set(commands) == {"rec", "sitac"}
+    assert not commands["rec"].hidden
+    assert commands["sitac"].hidden
+
+
+@pytest.mark.parametrize(("params", "action"), [([], "status"), (["save", "15"], "save"), (["stop"], "stop"),
+                                                (["marque", "toto"], "mark")])
+async def test_the_old_chat_command_still_works_and_tells_the_new_name(site, params, action):
+    # GIVEN a configured plugin
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+
+    # WHEN the player types the old command
+    await run_chat(make_listener(plugin), player, params, command="sitac")
+    await close(plugin)
+
+    # THEN the website is asked as with -rec, and the answer tells him the new name
+    [request] = site.requests
+    assert request["action"] == action
+    assert player.chat == [f"ok {action}\n{NOTICE}"]
+
+
+@pytest.mark.parametrize(("params", "first"), [(["record"], "-rec : état"), (["mark"], f"{EMPTY_MARK} -rec mark")])
+async def test_the_old_chat_command_tells_the_new_name_without_asking_the_website(site, params, first):
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+    await run_chat(make_listener(plugin), player, params, command="sitac")
+    assert site.requests == []
+    [message] = player.chat
+    assert message.startswith(first) and message.endswith(f"\n{NOTICE}")
+
+
+async def test_the_new_chat_command_does_not_tell_the_notice(site):
+    plugin = make_plugin({"url": site.url, "api_key": KEY})
+    player = FakePlayer()
+    await run_chat(make_listener(plugin), player, [])
+    await close(plugin)
+    assert player.chat == ["ok status"]
+
+
+async def test_the_discord_group_is_rec():
+    assert Sitac.rec.name == "rec"
+    assert {command.name for command in Sitac.rec.commands} == {"status", "save", "start", "stop", "mark"}
+    assert not hasattr(Sitac, "sitac")

@@ -20,6 +20,8 @@ MARK_WORDS = ('mark', 'marque')
 #: the longest mark the website keeps; a longer text is cut
 MAX_MARK = 80
 EMPTY_MARK = "Il manque le texte de la marque."
+#: the line added to every answer of the old command `-sitac`, renamed `-rec` on 2026-12-19
+RENAMED = "La commande s'appelle désormais {command}."
 
 
 def mark_text(text: str) -> str:
@@ -52,31 +54,45 @@ class SitacListener(EventListener["Sitac"]):
         self._tasks: set[asyncio.Task] = set()
 
     def usage(self) -> str:
-        command = f"{self.prefix}{self.sitac.name}"
+        command = f"{self.prefix}{self.rec.name}"
         return (f"{command} : état de l'enregistrement de la SITAC\n"
                 f"{command} save <minutes> : sauvegarde les dernières minutes de vol\n"
                 f"{command} start [minutes] : démarre le magnétoscope (avec les dernières minutes de vol)\n"
                 f"{command} stop : arrête le magnétoscope\n"
                 f"{command} mark <texte> : pose une marque dans la timeline de l'enregistrement")
 
-    @chat_command(name="sitac", usage="[save <min> | start [min] | stop | mark <texte>]",
+    @chat_command(name="rec", usage="[save <min> | start [min] | stop | mark <texte>]",
                   help="enregistrement de la SITAC : état, sauvegarde, magnétoscope, marque")
+    async def rec(self, server: Server, player: Player, params: list[str]):
+        await self._run(server, player, params)
+
+    # TODO: remove after 2027-01-19. The command was `-sitac` until 2026-12-19: the old name still works for a month,
+    # hidden from -help, and every answer tells the player the new name.
+    @chat_command(name="sitac", hidden=True, usage="[save <min> | start [min] | stop | mark <texte>]",
+                  help="ancien nom de -rec")
     async def sitac(self, server: Server, player: Player, params: list[str]):
+        await self._run(server, player, params, notice=RENAMED.format(command=f"{self.prefix}{self.rec.name}"))
+
+    async def _run(self, server: Server, player: Player, params: list[str] | None, notice: str | None = None):
         params = params or []
         if params and params[0].casefold() in MARK_WORDS:
             text = mark_text(' '.join(params[1:]))
             if not text:
-                await player.sendChatMessage(f"{EMPTY_MARK} {self.prefix}{self.sitac.name} mark <texte>")
+                await self._tell(player, f"{EMPTY_MARK} {self.prefix}{self.rec.name} mark <texte>", notice)
                 return
-            self._spawn(self._ask(server, player, 'mark', text=text))
+            self._spawn(self._ask(server, player, 'mark', text=text, notice=notice))
             return
         parsed = parse(params, MAX_MINUTES)
         if parsed is None:
-            await player.sendChatMessage(self.usage())
+            await self._tell(player, self.usage(), notice)
             return
         action, minutes = parsed
         # the website may take a few seconds: the chat goes on meanwhile
-        self._spawn(self._ask(server, player, action, minutes=minutes))
+        self._spawn(self._ask(server, player, action, minutes=minutes, notice=notice))
+
+    @staticmethod
+    async def _tell(player: Player, message: str, notice: str | None) -> None:
+        await player.sendChatMessage(f"{message}\n{notice}" if notice else message)
 
     def _spawn(self, coroutine) -> None:
         task = asyncio.create_task(coroutine)
@@ -84,13 +100,13 @@ class SitacListener(EventListener["Sitac"]):
         task.add_done_callback(self._tasks.discard)
 
     async def _ask(self, server: Server, player: Player, action: str, *, minutes: int | None = None,
-                   text: str | None = None) -> None:
+                   text: str | None = None, notice: str | None = None) -> None:
         try:
             member = player.member if player.verified else None
             message = await self.plugin.call(server, action, ucid=player.ucid,
                                              discord_id=member.id if member else None, minutes=minutes,
                                              text=text)
-            await player.sendChatMessage(message)
+            await self._tell(player, message, notice)
         except Exception as ex:  # a background task: nobody else would see it
             self.log.exception(ex)
 
