@@ -47,6 +47,11 @@ Both are naive ISO strings in UTC (`2026-12-19T12:01:00`).
 `mtime` is the file's last write, in epoch seconds (a number), taken when the file was indexed: the end of the recording.
 `duration` is Tacview's recorded flight time and leaves the pauses out, so start + `duration` does not give the end; `mtime` does.
 
+`GET /api/v1/replays/{recording_id}/clock` gives the clock of a recording's mission: the minute rows the monitoring plugin writes in `serverstats`, from the recording's start, for the mission the first row after it names (a day at most).
+Each row is `{time, status, mission_time}`: the real time (naive ISO, UTC), `RUNNING` or `PAUSED`, and the mission time in seconds, which stops while the server is paused.
+A paused server records nothing in Tacview, so the site places a recording's radio with these rows (VEAF/website-2026#347).
+The rows are kept `stats_retention_days` (30 days by default): an older recording, or a server the monitoring never saw, answers 404.
+
 Configuration, enablement and the interval live in the service: see
 [services/tacview/README.md](../../services/tacview/README.md). The tables stay plugin-owned
 (`plugins/tacview/db/tables.sql`): the plugin creates them through its migration, the service only

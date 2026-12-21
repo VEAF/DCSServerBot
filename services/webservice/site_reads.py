@@ -4276,6 +4276,51 @@ async def replay_aircraft(site: Any, pool: Any, recording_id: Any, object_id: An
     return _plain([row])[0] if row else None
 
 
+#: The monitoring plugin's minute rows: one per server and minute, kept ``stats_retention_days``.
+SERVERSTATS_TABLE = "serverstats"
+
+#: The furthest a recording's clock reaches past its start: a file never stays open longer than its
+#: mission, and the VEAF missions restart well within a day.
+REPLAY_CLOCK_SPAN = timedelta(hours=24)
+
+#: The mission a recording belongs to is the one the first minute row after its start names: the
+#: recording opens with the mission (a few seconds after it loads) and the monitoring writes no row
+#: while a mission loads, so the previous mission's last row is always before it.
+_REPLAY_CLOCK_SQL = """
+SELECT time, status, mission_time
+  FROM serverstats
+ WHERE server_name = %(server_name)s
+   AND time >= %(since)s AND time < %(until)s
+   AND mission_id = (SELECT mission_id FROM serverstats
+                      WHERE server_name = %(server_name)s
+                        AND time >= %(since)s AND time < %(until)s
+                      ORDER BY time LIMIT 1)
+ ORDER BY time
+"""
+
+
+async def replay_clock(pool: Any, server_name: Any, since: Any) -> list[dict] | None:
+    """The minute rows of the mission a recording made from *since* on *server_name* belongs to.
+
+    Each row is ``{time, status, mission_time}``: the real time (UTC, naive), ``RUNNING`` or
+    ``PAUSED``, and the mission time in seconds (the mission's start time plus DCS's model time, which
+    stops while the server is paused). The site places the recording's radio with them
+    (VEAF/website-2026#347): Tacview holds none of the time of a pause.
+
+    ``None`` on a database without the monitoring's table; ``[]`` when no row is kept (older than the
+    retention, or a server the monitoring never saw).
+    """
+    if not isinstance(since, datetime) or not _text(server_name):
+        return []
+    async with pool.connection() as conn:
+        if not await _table_exists(conn, SERVERSTATS_TABLE):
+            return None
+        rows = await _fetch_all(conn, _REPLAY_CLOCK_SQL,
+                                {"server_name": _text(server_name), "since": since,
+                                 "until": since + REPLAY_CLOCK_SPAN})
+    return _plain(rows)
+
+
 async def replay_checkpoint(site: Any, pool: Any, recording_id: Any,
                             start: Any) -> dict | None:
     """The nearest stored checkpoint at or before *start* of a recording THIS SITE holds.

@@ -48,8 +48,15 @@ API_KEY = "test-api-key"
 OPEN_LOCAL = {"auth": {"api_key": API_KEY},
               "security": {"default": {"local": "none", "trusted": "api_key", "remote": "jwt"}}}
 
-#: the one table a database carrying the replay index has
-REPLAY_TABLES = frozenset({"tacview_recordings"})
+#: the tables a database carrying the replay index and the monitoring's minute rows has
+REPLAY_TABLES = frozenset({"tacview_recordings", "serverstats"})
+
+#: the monitoring's rows of the seeded recording's mission: paused, then running
+CLOCK_ROWS = [
+    {"time": datetime.datetime(2026, 12, 1, 19, 2, 0), "status": "PAUSED", "mission_time": 68404},
+    {"time": datetime.datetime(2026, 12, 1, 19, 3, 0), "status": "RUNNING", "mission_time": 68404},
+    {"time": datetime.datetime(2026, 12, 1, 19, 4, 0), "status": "RUNNING", "mission_time": 68430},
+]
 
 #: the seeded recording the detail and the download answer, and a second one the index lists
 RECORDING = {
@@ -78,6 +85,7 @@ DECLARED = [
     ("GET", "/replays", "list_replay_recordings"),
     ("GET", "/replays/pilots", "find_replay_pilots"),
     ("GET", "/replays/{recording_id}", "get_replay_recording"),
+    ("GET", "/replays/{recording_id}/clock", "get_replay_clock"),
 ]
 
 #: path -> the keys each answer carries
@@ -85,6 +93,7 @@ EXPECTED = {
     "/api/v1/replays": {"rows", "total", "offset", "limit", "indexed"},
     "/api/v1/replays/pilots": {"query", "pilots", "limit"},
     "/api/v1/replays/2": {"recording", "aircraft"},
+    "/api/v1/replays/2/clock": {"recording_id", "server_name", "samples"},
 }
 
 #: the one hand-written bytes path of this slice
@@ -210,6 +219,8 @@ def replay_answers(tables: frozenset = REPLAY_TABLES) -> Any:
         if "WHERE r.id = %(recording_id)s" in sql:               # the detail read
             return [dict(RECORDING, root=bound.get("root", RECORDING["root"]))] \
                 if bound.get("recording_id") == 2 else []
+        if "FROM serverstats" in sql:                            # a recording's clock
+            return CLOCK_ROWS if bound.get("server_name") == "SER-1" else []
         return []
 
     return answer
@@ -790,3 +801,57 @@ async def test_without_hide_empty_every_recording_is_listed(rows):
 
     assert response.status_code == 200, response.text
     assert not any("min_duration" in sql for sql in pool.queries())
+
+
+# --------------------------------------------- the clock of a recording (VEAF/website-2026#347)
+
+@pytest.mark.asyncio
+async def test_the_clock_is_the_minute_rows_of_the_recordings_mission_from_its_start(rows):
+    pool = PoolDouble()
+    app = mounted(rows, pool)
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays/2/clock", headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["recording_id"] == 2 and body["server_name"] == "SER-1"
+    assert body["samples"] == [
+        {"time": "2026-12-01T19:02:00", "status": "PAUSED", "mission_time": 68404},
+        {"time": "2026-12-01T19:03:00", "status": "RUNNING", "mission_time": 68404},
+        {"time": "2026-12-01T19:04:00", "status": "RUNNING", "mission_time": 68430},
+    ]
+    # the rows are read from the recording's real start, for a day at most
+    (_, params), = [(sql, p) for sql, p in pool.statements if "FROM serverstats" in sql]
+    assert params == {"server_name": "SER-1", "since": RECORDING["recording_time"],
+                      "until": RECORDING["recording_time"] + datetime.timedelta(hours=24)}
+
+
+@pytest.mark.asyncio
+async def test_a_recording_without_kept_rows_has_no_clock(rows):
+    answers = replay_answers()
+
+    def answer(statement: str, params: Any) -> list:
+        if "FROM serverstats" in " ".join(statement.split()):
+            return []
+        return answers(statement, params)
+
+    app = mounted(rows, PoolDouble(answer))
+
+    async with asgi_client(app) as client:
+        kept_none = await client.get("/api/v1/replays/2/clock", headers={"X-API-Key": API_KEY})
+        ghost = await client.get("/api/v1/replays/99/clock", headers={"X-API-Key": API_KEY})
+
+    assert kept_none.status_code == 404 and kept_none.json()["code"] == "not_found"
+    assert "No clock is kept for recording 2" in kept_none.json()["message"]
+    assert ghost.status_code == 404 and ghost.json()["message"] == "No recording with id 99."
+
+
+@pytest.mark.asyncio
+async def test_a_database_without_the_monitoring_table_has_no_clock(rows):
+    app = mounted(rows, PoolDouble(replay_answers(frozenset({"tacview_recordings"}))))
+
+    async with asgi_client(app) as client:
+        response = await client.get("/api/v1/replays/2/clock", headers={"X-API-Key": API_KEY})
+
+    assert response.status_code == 404 and response.json()["code"] == "not_found"

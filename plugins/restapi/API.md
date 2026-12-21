@@ -5,7 +5,7 @@ This documentation is automatically generated from the mounted route table (`plu
 > [!WARNING]
 > The legacy surface (`/instance/...`, `/airbase`, `/stats`, ...) is **deprecated**. It is kept because clients exist that call it, and it will shrink rather than grow; new work belongs on `/api/v1`.
 
-133 routes: 70 on `/api/v1`, 63 legacy.
+134 routes: 71 on `/api/v1`, 63 legacy.
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ This documentation is automatically generated from the mounted route table (`plu
 
 A row declares no parameters: `{name}` segments of the path are path parameters, every other parameter of a `GET` is a query parameter, and every other parameter of a write is a JSON body field. An answer is the envelope `{"status", "message", "code", **data}`: `status` is `ok` or `error`, `code` is present only when the action seam itself refused or failed, and the action's own fields ride beside them.
 
-70 routes: 67 declared endpoint rows and 3 hand-written routes for the answers a row cannot carry (a file, an image, a multipart body). Both kinds are marked `v1` in the Surface column; the groups that hold only legacy rows follow them.
+71 routes: 68 declared endpoint rows and 3 hand-written routes for the answers a row cannot carry (a file, an image, a multipart body). Both kinds are marked `v1` in the Surface column; the groups that hold only legacy rows follow them.
 
 Who may call a route is `max(the risk class's floor, the configured policy)`: a `read` row needs nothing on a network the operator left open, every other mounted class needs an API key on every network, and a configured policy can raise a floor but never lower one.
 
@@ -72,6 +72,7 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 | /api/v1/replays | GET | v1 | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string], [hide_empty: bool] | One page of the replay index, newest first. |
 | /api/v1/replays/pilots | GET | v1 | [query: string], [limit: int] | Pilot names the recordings carry, for the index's filter. |
 | /api/v1/replays/{recording_id} | GET | v1 | recording_id: string | One recording and the aircraft it carries. |
+| /api/v1/replays/{recording_id}/clock | GET | v1 | recording_id: string | The minute rows of one recording's mission: real time, status, mission time. |
 | /api/v1/replays/{recording_id}/download | GET | v1 | recording_id: string, [flight: string] | One recording's file, or one flight trimmed out of it. |
 | /api/v1/servers | GET | v1 |  | List every DCS server with its status and running mission. |
 | /api/v1/servers/{server_name} | GET | v1 | server_name: string | One server's status, mission, map, player count and its DCS inventory. |
@@ -2858,6 +2859,22 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 **Surface:** v1
 
 **Summary:** One recording and the aircraft it carries.
+
+#### Parameters
+
+| Name | Type | In | Required | Default | Description |
+|------|------|----|----------|---------|-------------|
+| `recording_id` | `string` | path | **Yes** | - | Recording Id |
+
+**Response:** `ActionResultEnvelope`
+
+---
+
+### `GET` `/api/v1/replays/{recording_id}/clock`
+
+**Surface:** v1
+
+**Summary:** The minute rows of one recording's mission: real time, status, mission time.
 
 #### Parameters
 

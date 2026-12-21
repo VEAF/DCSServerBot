@@ -791,6 +791,7 @@ PERSONAL_ROWS = {
     ("tacview", "/replays/pilots"),
     ("tacview", "/replays/{recording_id}"),
     ("tacview", "/replays/{recording_id}/download"),
+    ("tacview", "/replays/{recording_id}/clock"),
     ("userstats", "/stats"),
     ("userstats", "/stats/activity"),
     ("userstats", "/stats/hours"),

@@ -1,4 +1,5 @@
-"""The tacview plugin's ``/api/v1`` rows — the replay index, its pilot search, and one recording.
+"""The tacview plugin's ``/api/v1`` rows — the replay index, its pilot search, one recording, and its
+mission clock.
 
 A row names an action by QUALNAME and declares its HTTP shape; the parameters are derived from the
 action's own signature (``core.action_surface.parameters_for``), so a row cannot disagree with the
@@ -39,6 +40,9 @@ ROWS: tuple[Endpoint, ...] = (
              tags=("Replays",)),
     Endpoint("GET", "/replays/{recording_id}", "get_replay_recording", Risk.PERSONAL,
              summary="One recording and the aircraft it carries.",
+             tags=("Replays",)),
+    Endpoint("GET", "/replays/{recording_id}/clock", "get_replay_clock", Risk.PERSONAL,
+             summary="The minute rows of one recording's mission: real time, status, mission time.",
              tags=("Replays",)),
 )
 
