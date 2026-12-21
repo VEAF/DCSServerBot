@@ -270,7 +270,7 @@ Each route, its parameters and an example answer are in [API.md](API.md#site-sta
 
 ## RestAPI v1
 
-`/api/v1` serves 70 routes — 67 declared endpoint rows and 3 hand-written routes for the answers a row cannot carry. The parameters, the response envelope, the credential floors and the schema of every answer are documented in [API.md](API.md#machine-api-v1).
+`/api/v1` serves 71 routes — 68 declared endpoint rows and 3 hand-written routes for the answers a row cannot carry. The parameters, the response envelope, the credential floors and the schema of every answer are documented in [API.md](API.md#machine-api-v1).
 
 | Group | Method | Path | Parameters | Description |
 |-------|--------|------|------------|-------------|
@@ -338,6 +338,7 @@ Each route, its parameters and an example answer are in [API.md](API.md#site-sta
 | Replays | GET | /api/v1/replays | [pilot: string], [server_name: string], [date_from: string], [date_to: string], [offset: int], [limit: int], [ucid: string], [hide_empty: bool] | One page of the replay index, newest first. |
 | Replays | GET | /api/v1/replays/pilots | [query: string], [limit: int] | Pilot names the recordings carry, for the index's filter. |
 | Replays | GET | /api/v1/replays/{recording_id} | recording_id: string | One recording and the aircraft it carries. |
+| Replays | GET | /api/v1/replays/{recording_id}/clock | recording_id: string | The minute rows of one recording's mission: real time, status, mission time. |
 | Replays | GET | /api/v1/replays/{recording_id}/download | recording_id: string, [flight: string] | One recording's file, or one flight trimmed out of it. |
 | Logs | GET | /api/v1/nodes/{node_name}/logs | node_name: string | The bot log files of one node, newest first. |
 | Logs | GET | /api/v1/nodes/{node_name}/logs/{file} | node_name: string, file: string, [contains: list[string] \| None], [level: string \| None], [since: string \| None], [until: string \| None], [lines: int], [tail: bool], [cursor: string \| None] | The entries of one bot log file of a node, filtered, bounded and resumable. |

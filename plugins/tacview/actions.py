@@ -1,4 +1,5 @@
-"""The tacview plugin's reads: the replay index, its pilot search, one recording, and its file.
+"""The tacview plugin's reads: the replay index, its pilot search, one recording, its mission clock,
+and its file.
 
 EVERY ROW CARRIES A PERSON. A recording's aircraft rows hold the pilot NAMES its ACMI wrote and the
 UCID each name resolved to; the index is filtered by those names, the search answers them, and the
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import logging
 import types
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 from core.action_results import ActionResult, NOT_FOUND, TARGET_BUSY
@@ -52,6 +53,7 @@ PILOT_LIMIT_MAX = 50
 REPLAYS_MESSAGE = "Replays, newest first."
 PILOTS_MESSAGE = "Pilot names the recordings carry."
 RECORDING_MESSAGE = "One replay recording."
+CLOCK_MESSAGE = "The minute rows of the recording's mission."
 DOWNLOAD_MESSAGE = "The recording's file."
 
 DB_UNAVAILABLE = "The database is not available."
@@ -59,6 +61,8 @@ READ_FAILED = "The replays could not be read."
 DATE_REFUSAL = "'{param}' must be an ISO date (YYYY-MM-DD), such as 2026-12-01."
 RECORDING_NOT_FOUND = "No recording with id {recording_id}."
 FLIGHT_NOT_FOUND = "Recording {recording_id} carries no aircraft {flight}."
+CLOCK_NOT_FOUND = ("No clock is kept for recording {recording_id}: the monitoring's rows are gone "
+                   "(stats_retention_days) or were never written.")
 FILE_UNAVAILABLE = "The recording's file is no longer available on the node that holds it."
 NODE_UNAVAILABLE = "The node holding the recording cannot be reached."
 TRANSFER_BUSY = "The download surface is busy right now; retry in a moment."
@@ -277,6 +281,61 @@ async def get_replay_recording(ctx: Any, recording_id: str) -> ActionResult:
     return ActionResult(success=True, message=RECORDING_MESSAGE,
                         data={"recording": answer.get("recording") or {},
                               "aircraft": list(answer.get("aircraft") or ())})
+
+
+def _moment(value: Any) -> datetime | None:
+    """A recording's stored time (an ISO string once read, naive UTC) as a naive datetime."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None) if value.tzinfo is None else \
+            value.astimezone(timezone.utc).replace(tzinfo=None)
+    try:
+        return _moment(datetime.fromisoformat(_text(value).strip()))
+    except ValueError:
+        return None
+
+
+@action(kind="read")
+async def get_replay_clock(ctx: Any, recording_id: str) -> ActionResult:
+    """The minute rows of the mission one recording belongs to, from the recording's start.
+
+    The site places a recording's radio with them (VEAF/website-2026#347): an empty server pauses,
+    Tacview holds none of the time of a pause, and the radio is kept on the real clock. Each row is
+    ``{time, status, mission_time}`` from the monitoring's ``serverstats``: the real time (naive UTC),
+    ``RUNNING`` or ``PAUSED``, and the mission time in seconds, which stops while paused.
+
+    The recording is read through the same fleet scope the detail row uses. An unknown recording, one
+    without a real start time or a server, and one whose rows are no longer kept are all
+    ``not_found``: the site then offers no radio rather than a wrong one.
+
+    Returns ``{recording_id, server_name, samples}``.
+    """
+    wanted = _recording_id(recording_id)
+    if wanted is None:
+        return ActionResult(success=False, code=NOT_FOUND,
+                            message=RECORDING_NOT_FOUND.format(recording_id=_text(recording_id)))
+    site, pool, refusal = await _replay_scope(ctx, "")
+    if refusal is not None:
+        return refusal
+    try:
+        answer = await site_reads.replay_recording(site, pool, wanted)
+        entry = (answer or {}).get("recording") or {}
+        since = _moment(entry.get("recording_time"))
+        server_name = _text(entry.get("server_name")).strip()
+        samples = await site_reads.replay_clock(pool, server_name, since) if answer else []
+    except Exception:
+        log.exception("get_replay_clock failed")
+        return ActionResult(success=False, message=READ_FAILED)
+    if not answer:
+        return ActionResult(success=False, code=NOT_FOUND,
+                            message=RECORDING_NOT_FOUND.format(recording_id=wanted))
+    if not samples:
+        return ActionResult(success=False, code=NOT_FOUND,
+                            message=CLOCK_NOT_FOUND.format(recording_id=wanted))
+    return ActionResult(success=True, message=CLOCK_MESSAGE,
+                        data={"recording_id": wanted, "server_name": server_name,
+                              "samples": [{"time": row.get("time"), "status": row.get("status"),
+                                           "mission_time": row.get("mission_time")}
+                                          for row in samples]})
 
 
 @action(kind="read")
