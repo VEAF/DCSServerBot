@@ -10,7 +10,7 @@ from services.webservice.registry import exclude_router, include_router_counted
 from typing import Any, Type
 
 from . import point, slots
-from .listener import CampaignListener
+from .listener import CampaignListener, is_local
 from .service import CampaignService, InstanceInfo, ServerOps, make_router
 
 #: the guard frequencies (MHz, AM) an admin's restore warning is spoken on, through the srsgateway plugin
@@ -84,7 +84,7 @@ class Campaign(Plugin[CampaignListener]):
 
     def running_campaign(self, server: Server) -> dict[str, Any] | None:
         """The campaign a server runs now, for the restapi plugin's ``/servers`` (``CampaignService.running_campaign``)."""
-        return self.service.running_campaign(server.instance.name) if server.instance else None
+        return self.service.running_campaign(server.instance.name) if is_local(server) else None
 
     async def _send_lease(self, instance_name: str, seconds: int, weather_wanted: bool) -> bool:
         """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``), saying whether

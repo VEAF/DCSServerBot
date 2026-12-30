@@ -143,8 +143,9 @@ class Plugin:
         self.asked.append(server.name)
 
 
-def _server(status=Status.PAUSED, instance="inst1"):
-    return SimpleNamespace(name="My Server", status=status, instance=SimpleNamespace(name=instance) if instance else None)
+def _server(status=Status.PAUSED, instance="inst1", is_remote=False):
+    return SimpleNamespace(name="My Server", status=status, is_remote=is_remote,
+                           instance=SimpleNamespace(name=instance) if instance else None)
 
 
 @pytest.mark.parametrize(("known", "status", "asked"), [
@@ -197,3 +198,17 @@ def test_the_servers_route_reads_the_instance_s_campaign():
 
     assert Campaign.running_campaign(cog, _server()) == {"name": "inst1"}
     assert Campaign.running_campaign(cog, _server(instance=None)) is None
+    assert Campaign.running_campaign(cog, _server(is_remote=True)) is None
+
+
+def test_another_node_s_instance_of_the_same_name_changes_nothing(service):
+    # GIVEN the campaign of this node, and a server of another node on an instance of the same name
+    say(service, SAID)
+    me, remote = SimpleNamespace(plugin=SimpleNamespace(service=service)), _server(is_remote=True)
+
+    # WHEN
+    asyncio.run(listener.CampaignListener.campaignMissionStarted(me, remote, {"theatre": "Syria", "campaign": False}))
+    asyncio.run(listener.CampaignListener.onMissionLoadEnd(me, remote, {}))
+
+    # THEN
+    assert service.running_campaign("inst1")["key"] == KEY
