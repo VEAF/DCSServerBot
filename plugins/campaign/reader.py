@@ -459,9 +459,11 @@ def public_view(block: dict[str, Any]) -> dict[str, Any]:
 #: ``altitude`` and ``pressure_altitude`` (m) belong to the enemy aircraft (``kind = "aircraft"``); ``heading`` (degrees true) and ``speed`` (ground
 #: speed, m/s) to every unit, aircraft and ground (FEAT-CAMPAIGN-SITAC-CONTROLLER 06 and 07); ``threat`` (m) to an air
 #: defence unit, its engagement range (FEAT-CAMPAIGN-SITAC-CONTROLLER 12); ``elevation`` (m) to a ground unit, the
-#: terrain at its place (FEAT-CAMPAIGN-SITAC-ELEVATION 01).
+#: terrain at its place (FEAT-CAMPAIGN-SITAC-ELEVATION 01); ``contact`` to an enemy ground unit the side detected
+#: (``_as_last_seen``, VMCT FEAT-SITAC-GROUND-CONTACTS).
 ADVANCED_UNIT_KEYS = ("side", "kind", "type", "role", "group", "lat", "lon", "mgrs", "zone", "route",
-                      "altitude", "pressure_altitude", "heading", "speed", "threat", "elevation", "detected")
+                      "altitude", "pressure_altitude", "heading", "speed", "threat", "elevation", "detected",
+                      "contact")
 #: What the advanced view adds to a zone and to a convoy (FEAT-CAMPAIGN-SITAC-ENEMY-VISIBILITY): the intelligence the
 #: players' side has on an enemy zone (``intel``: ``level`` « informed » or « detected », ``seconds`` left), the
 #: composition of a zone it knows (its own, or an enemy one under intelligence), and a convoy it knows of with its axis.
@@ -538,6 +540,38 @@ def _known(entries: Any, own: str) -> list[dict[str, Any]]:
         if isinstance(entries, list) else []
 
 
+#: What says where a unit is and goes: a contact no longer seen has the contact's, never the unit's own.
+PLACE_KEYS = ("lat", "lon", "mgrs", "elevation", "heading", "speed")
+
+
+def _as_last_seen(units: list[dict[str, Any]], own: str) -> list[dict[str, Any]]:
+    """The units ``own`` knows (``_known``), each enemy one where ``own`` last saw it (VMCT FEAT-SITAC-GROUND-CONTACTS).
+
+    The mission gives an enemy ground unit its ``contacts``, by the side that detected it: ``age`` and ``left``, the
+    whole seconds since it was seen and before it leaves the map, and, once it is lost from sight, the ``lat``, ``lon``,
+    ``mgrs``, ``elevation`` and ``heading`` it had then.  ``own``'s leaves as ``contact`` (``age`` and ``left``) and its
+    place replaces the unit's; the true place, heading and speed stay in the bot, and so does the other side's contact.
+    A lost contact without a place is left out rather than shown where the unit is.  A unit without ``contacts`` (its
+    own side's, one only a radar sees, one of an older mission) is as it was sent."""
+    out = []
+    for unit in units:
+        contacts = unit.get("contacts")
+        contact = contacts.get(own) if isinstance(contacts, dict) and unit.get("side") != own else None
+        if isinstance(contact, dict):
+            placed = all(isinstance(contact.get(k), (int, float)) for k in ("lat", "lon"))
+            if not placed and contact.get("age") != 0:
+                continue
+            if placed:
+                unit = {k: v for k, v in unit.items() if k not in PLACE_KEYS}
+                unit.update({k: contact[k] for k in PLACE_KEYS if k in contact})
+            unit = {**unit, "contact": {k: contact[k] for k in ("age", "left") if k in contact}}
+        else:
+            # never the mission's word for something else: only this function writes ``contact``
+            unit = {k: v for k, v in unit.items() if k != "contact"}
+        out.append(unit)
+    return out
+
+
 #: Made anew at each start of the bot: the neutral names cannot be worked out from the mission's file.
 _MASK_KEY = secrets.token_bytes(16)
 
@@ -568,8 +602,9 @@ def _without_enemy_names(entries: list[dict[str, Any]], own: str, side_key: str 
 
 
 def _advanced_units(units: Any, own: str) -> list[dict[str, Any]]:
-    """The units an advanced pilot knows (``_known``), whitelisted, the enemy's without their names."""
-    return _without_enemy_names(_pick_with_path(_known(units, own), ADVANCED_UNIT_KEYS), own)
+    """The units an advanced pilot knows (``_known``), each where his side last saw it (``_as_last_seen``), whitelisted,
+    the enemy's without their names."""
+    return _without_enemy_names(_pick_with_path(_as_last_seen(_known(units, own), own), ADVANCED_UNIT_KEYS), own)
 
 
 def _advanced_zones(zones: list[dict[str, Any]], source: Any) -> None:
@@ -680,8 +715,9 @@ def _live_players(players: Any, own: str) -> list[dict[str, Any]]:
 
 
 def _live_units(units: Any, own: str) -> list[dict[str, Any]]:
-    """The live units an advanced pilot knows, whitelisted, the enemy's without their names."""
-    return _without_enemy_names(_pick_with_path(_known(units, own), LIVE_UNIT_KEYS), own)
+    """The live units an advanced pilot knows, each where his side last saw it (``_as_last_seen``), whitelisted, the
+    enemy's without their names."""
+    return _without_enemy_names(_pick_with_path(_as_last_seen(_known(units, own), own), LIVE_UNIT_KEYS), own)
 
 
 def _own_airfields(airfields: Any, own: str) -> list[dict[str, Any]] | None:
