@@ -553,6 +553,12 @@ class PlayerEntry(BaseModel):
     }
 
 
+class RunningCampaign(BaseModel):
+    name: str = Field(..., description="Campaign name, as its mission says it")
+    persistent: bool = Field(..., description="Whether the campaign keeps its state from a mission to the next")
+    key: str | None = Field(None, description="Key for the /campaign routes, null while they cannot serve it")
+
+
 class ServerInfo(BaseModel):
     name: str = Field(..., description="Name of the server")
     description: str = Field(..., description="Description of the server")
@@ -569,6 +575,7 @@ class ServerInfo(BaseModel):
     extensions: list[ExtensionInfo] = Field(default_factory=list)
     players: list[PlayerEntry] = Field(default_factory=list)
     weather: WeatherInfo | None = Field(None, description="Current weather information")
+    campaign: RunningCampaign | None = Field(None, description="VMCT campaign the running mission says it is (campaign plugin)")
 
     model_config = {
         "json_encoders": {

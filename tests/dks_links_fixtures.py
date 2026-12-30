@@ -144,6 +144,7 @@ def fake_bot(*, servers: dict[str, Any] | None = None, guild_members: dict[int, 
         owner_id=OWNER_ID,
         get_member=get_member,
         guild_members=guild_members,
+        cogs={},
         node=types.SimpleNamespace(locals={"restrict_owner": restrict_owner}),
     )
 

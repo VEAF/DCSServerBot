@@ -147,6 +147,18 @@ async def test_servers_with_the_bot_wide_key_lists_everything():
     response = await _get(_app(), "/servers", _bearer(BOT_WIDE_KEY))
     assert response.status_code == 200, response.text
     assert {s["name"] for s in response.json()} == ALL_SERVERS
+    assert {s["campaign"] for s in response.json()} == {None}  # no campaign plugin
+
+
+@pytest.mark.asyncio
+async def test_servers_show_the_campaign_the_campaign_plugin_gives():
+    # VEAF/website-2026#356
+    running = {"name": "Oronte", "persistent": True, "key": "alpha@Oronte"}
+    bot = fake_bot()
+    bot.cogs["Campaign"] = types.SimpleNamespace(
+        running_campaign=lambda server: running if server.name == "Alpha Ops" else None)
+    response = await _get(_app(bot=bot), "/servers", _bearer(BOT_WIDE_KEY))
+    assert {s["name"]: s["campaign"] for s in response.json() if s["campaign"]} == {"Alpha Ops": running}
 
 
 @pytest.mark.asyncio

@@ -59,6 +59,7 @@ The prefix is the restapi one (`/serverapi` for instance). Both routes are `GET`
 `[{key, server_name, instance, campaign, theatre, kind, updated_at, server_status, private}]`.
 `key` is `<instance>@<folder>`. `kind` is `veaf`. `updated_at` is the file time in ISO 8601 UTC.
 `server_status` is the bot's status of the instance's server (`Running`, `Paused`, `Shutdown`, ... or `Unknown`).
+It is `Stopped` for a campaign whose server runs another campaign or none, as [its mission says](#the-campaign-that-runs); `/campaign/sitac` says the same, and the live routes asked by the campaign's `key` answer 409 `server_not_running`.
 `theatre` comes from the state (read through the cache) and is `null` when the state cannot be read.
 `private` is `true` when the instance's DCS server has a password (VMCT FEAT-CAMPAIGN-SITAC-ACCESS): only members and cadets join it, so the website opens the campaign to them only; `false` otherwise. The password itself never leaves the bot.
 
@@ -102,6 +103,17 @@ A `route` (of a unit, a convoy or a delivery) leaves as its `[lat, lon]` pairs o
 **The players' side** is the block's `player_side` key (`blue` or `red`, written by the campaign from its `player_side` option); absent (older files) or any other value reads as `blue`. The `public` and `advanced` views always carry the side they were cut for, so the website knows which side it shows.
 `sides` is read as `resources` (the current writer) or `stock`, plus `credits` and `air` (the air stock); the enemy side never leaves in `public` or `advanced`. `priority_base`, the airbase a side short of aircraft concentrates its defence on, leaves in `full` only.
 A save file cut in the middle of a multi-byte character (a player's name) is a cut file like any other: never served, and `/campaign/list` still answers.
+
+## The campaign that runs
+A save on disk does not say whether its server runs it now, and a campaign paused since it loaded has not saved yet: the mission says it itself (VEAF/website-2026#356).
+As it starts, a VMCT mission sends `campaignMissionStarted` `{theatre, campaign}`: `campaign` is `{name, folder, persistent}`, or `false` for a mission with no campaign. The same message asks for the server's tactical notes.
+The bot asks for it (`campaignMissionRequest`, this plugin's `lua/commands.lua`) when it starts while a mission runs, and 10 s after a mission's start when nothing came: the mission's clock stands still on a server paused while empty.
+It is kept in memory, by instance, until the next mission loads.
+
+The restapi plugin's `/servers` shows it as `campaign` on a running or paused server: `{name, persistent, key}`, `key` being the one of the routes above, or `null` while they cannot serve that campaign (not saved yet, not persistent, or left out by the config).
+`campaign` is `null` when the mission has none, and when it does not say: a mission built before, or without the VEAF scripts. In that last case `server_status` stays the server's own.
+
+DCS reads `lua/commands.lua` when it starts: until its restart after the update that brought `campaignMissionRequest`, a server only knows what the mission sends by itself.
 
 ## The live feed
 The state file is written once a minute: asking for it faster shows nothing new.

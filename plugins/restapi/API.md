@@ -6238,6 +6238,14 @@ The data structures the response models are built from:
 }
 ```
 
+### `RunningCampaign`
+
+| Property | Type | Required | Description |
+|----------|------|----------|-------------|
+| `name` | `string` | **Yes** | Campaign name, as its mission says it |
+| `persistent` | `bool` | **Yes** | Whether the campaign keeps its state from a mission to the next |
+| `key` | `string \| None` | No | Key for the /campaign routes, null while they cannot serve it |
+
 ### `ServerAttendanceStats`
 
 | Property | Type | Required | Description |
@@ -6343,6 +6351,7 @@ The data structures the response models are built from:
 | `extensions` | `list[ExtensionInfo]` | No | - |
 | `players` | `list[PlayerEntry]` | No | - |
 | `weather` | `WeatherInfo \| None` | No | Current weather information |
+| `campaign` | `RunningCampaign \| None` | No | VMCT campaign the running mission says it is (campaign plugin) |
 
 #### Example
 
