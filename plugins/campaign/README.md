@@ -82,7 +82,7 @@ The split lives in `reader.py` (`public_view`, `advanced_view`, `view_of`, and t
 | player | `playerName`, `unitType`, `coalition`, `latitude`, `longitude`, `altitude`, `pressure_altitude` (m, what an altimeter set to 1013.25 hPa reads, the website's flight level; absent from a mission older than VMCT FEAT-CAMPAIGN-SITAC-WEAPONS 06), `callsign` (his DCS slot's), `spawnedAt` (the mission time of his birth in that aircraft: the website's contact card belongs to the pair « player + spawn ») | same | whole |
 | support | `name`, `kind`, `side`, `alive`, `latitude`, `longitude`, `altitude`, `pressure_altitude`, `frequency`, `tacan` | same | whole |
 | `sides` | **the players' side only**: `resources`, `stock`, `credits`, `air` | same | both sides, whole, with `priority_base` |
-| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), `elevation` (a ground unit's terrain elevation, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` and `pressure_altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it) | every unit, whole, tagged |
+| `units` | absent | the players' side units, and the other side's units with `detected: true` (no tag counts as undetected); per unit `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `route`, `heading` (degrees true) and `speed` (ground speed, m/s), `threat` (an air defence unit's engagement range, m), `elevation` (a ground unit's terrain elevation, m), and for an enemy aircraft (`kind` = `aircraft`) `altitude` and `pressure_altitude` (m), and `detected` as written (an enemy unit that leaves is `true`: the website's profiles need the tag to show it); an enemy ground unit the players' side detected has its `contact` (`age` and `left`, whole seconds since it was seen and before it leaves the map) and, once lost from sight, stands at its [last known position](#last-known-positions) | every unit, whole, tagged, at its true position |
 | `losses` | absent | the destroyed units of the players' side, and of the other side with `detected: true` (no tag counts as undetected); per entry `side`, `kind`, `type`, `role`, `group`, `lat`, `lon`, `mgrs`, `zone`, `at` (simulation time of the loss), `time` (its real time, seconds since 1970 UTC, for the site's timeline), `by` (a player's name, or `ai`), `elevation` (the terrain at the wreck, m), and `detected` as for units | every loss, whole, tagged |
 | `impacts` | absent | absent | where the missiles, bombs and rocket salvos of the running mission ended (VMCT FEAT-CAMPAIGN-SITAC-WEAPONS): `lat`, `lon`, `mgrs`, `altitude`, `elevation`, `at`, `time`, `firedAt`, `type`, `name`, `category`, `shooter`, `shooterType`, `side`, `count`, and `target` (`type`, `side`, `player`) when DCS said what it hit; until the end of the running mission, never across missions |
 | `supply` | absent | **the players' side only** (`supply.<player_side>`), if present: `stock`, `per_hour`, `air_stock`, `air_per_hour`, `factories`, `routes`, `deliveries`, with the keys below | both sides, whole |
@@ -177,6 +177,16 @@ An enemy unit, aircraft or loss has no `group` but a `group_id`, and its `name` 
 Its `type` stays, and so does an enemy pilot's `playerName`, which the server's list of players shows anyway.
 
 An entry of the other side without the tag counts as not detected; `detected` leaves as for the `advanced` view's `units`.
+
+#### Last known positions
+
+VMCT `FEAT-SITAC-GROUND-CONTACTS`. The mission sends an enemy ground unit with `contacts`, by the side that detected it: `{"blue": {"age": 90, "left": 510, "lat": …, "lon": …, "mgrs": …, "elevation": …, "heading": …}}`.
+
+- `age` 0: the side sees the unit now, there is no place in the contact and the unit's own is the right one.
+- `age` above 0: the side lost it. The `advanced` views put the contact's place in the unit's, and drop its speed. The true place never leaves in a side's view, nor what the other side knows of the unit.
+- `left`: seconds before the contact leaves the map. `left / (age + left)` is the share of its time that remains.
+
+The `advanced` views give it as `contact`, `{age, left}`. The `full` views keep the unit whole, at its true position. A unit without `contacts` (a radar alone sees it, or the mission was built before this) is served as before.
 
 ### The transponders from SRS
 
