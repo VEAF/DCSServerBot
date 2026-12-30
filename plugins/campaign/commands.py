@@ -74,6 +74,18 @@ class Campaign(Plugin[CampaignListener]):
             return None
         return await veafpilots.level_of_discord_id(discord_id)
 
+    async def request_mission(self, server: Server) -> None:
+        """Ask a server's mission which campaign it runs (``lua/commands.lua``); it answers with a
+        ``campaignMissionStarted``, a mission too old to say ignores it."""
+        try:
+            await server.send_to_dcs({"command": "campaignMissionRequest"})
+        except Exception as error:  # the mission is then unknown, as an older one; the bot goes on
+            self.log.warning(f"campaign: {server.name}: cannot ask the mission which campaign it runs: {error}")
+
+    def running_campaign(self, server: Server) -> dict[str, Any] | None:
+        """The campaign a server runs now, for the restapi plugin's ``/servers`` (``CampaignService.running_campaign``)."""
+        return self.service.running_campaign(server.instance.name) if server.instance else None
+
     async def _send_lease(self, instance_name: str, seconds: int, weather_wanted: bool) -> bool:
         """Hand the live feed's lease to the mission of an instance's server (``lua/commands.lua``), saying whether
         the bot waits for the mission's weather."""

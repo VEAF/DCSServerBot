@@ -11,7 +11,7 @@ import logging
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -27,6 +27,27 @@ DEFAULT_STALE_SECONDS = 600
 #: the bot's statuses of a server whose mission can take a lease
 LEASE_STATUSES = ("Running", "Paused")
 VIEWS = reader.VIEWS
+#: the status of a campaign whose server runs another mission
+NOT_RUNNING = "Stopped"
+
+
+@dataclass(frozen=True)
+class RunningCampaign:
+    """The campaign a mission says it runs (``campaign`` of ``campaignMissionStarted``)."""
+    name: str
+    #: its folder in ``Missions/Saves``
+    folder: str
+    #: whether it keeps its state from a mission to the next: the only kind this plugin serves
+    persistent: bool
+
+
+def read_running(value: Any) -> RunningCampaign | None:
+    """The campaign of a ``campaignMissionStarted``, None when the mission runs none."""
+    if not isinstance(value, dict) or not isinstance(value.get("folder"), str) or not value["folder"]:
+        return None
+    name = value.get("name")
+    return RunningCampaign(name if isinstance(name, str) and name else value["folder"], value["folder"],
+                           value.get("persistent") is True)
 
 
 @dataclass(frozen=True)
@@ -85,6 +106,9 @@ class CampaignService:
         self._slots = slots
         #: by instance, the version of ``lua/commands.lua`` its DCS server runs, as it tells it (``campaignHook``)
         self.hooks: dict[str, int] = {}
+        #: by instance, the campaign its mission says it runs, None when it says it runs none; no entry when the mission
+        #: did not say (older than VEAF/website-2026#356, or not VMCT's)
+        self._running: dict[str, RunningCampaign | None] = {}
         #: by instance, one set of notes written and sent at a time: the mission puts a set's messages together in order
         self._notes_locks: dict[str, asyncio.Lock] = {}
         self.limiter = limiter or actions.RateLimiter()
@@ -115,8 +139,43 @@ class CampaignService:
         infos = {i.name: i for i in self._instances()}
         sources = [reader.InstanceSource(i.name, Path(i.missions_dir) / "Saves") for i in infos.values()
                    if i.missions_dir]
-        return [(c, infos[c.instance]) for c in reader.find_campaigns(
+        return [(c, self._as_of(c, infos[c.instance])) for c in reader.find_campaigns(
             sources, only_instances=only, folders_exclude=exclude)]
+
+    # -- the campaign that runs --------------------------------------------------------------
+
+    def mission_known(self, instance: str) -> bool:
+        """Whether the instance's mission said which campaign it runs, or that it runs none."""
+        return instance in self._running
+
+    def _as_of(self, campaign: reader.Campaign, info: InstanceInfo) -> InstanceInfo:
+        """``info`` as this campaign sees it: ``NOT_RUNNING`` when the server's mission says it runs another campaign, or
+        none.  A mission that did not say leaves the server's status, as before."""
+        if info.server_status not in LEASE_STATUSES or not self.mission_known(info.name):
+            return info
+        running = self._running[info.name]
+        # Windows ignores the case of a folder's name
+        if running is not None and running.folder.casefold() == campaign.folder.casefold():
+            return info
+        return replace(info, server_status=NOT_RUNNING)
+
+    def running_campaign(self, instance: str) -> dict[str, Any] | None:
+        """The campaign an instance's server runs now, as its mission says it: ``{name, persistent, key}``, ``key`` None
+        while the plugin cannot serve it (not saved yet, not persistent, or left out by the config).  None when the
+        server does not run, runs no campaign, or its mission did not say."""
+        info = next((i for i in self._instances() if i.name == instance), None)
+        running = self._running.get(instance)
+        if running is None or info is None or info.server_status not in LEASE_STATUSES:
+            return None
+        key = None
+        if running.persistent:
+            try:
+                found, _ = self._find(reader.campaign_key(instance, running.folder), None, None)
+                if any(path.exists() for path in reader.state_files(found.state_path)):
+                    key = found.key
+            except (reader.CampaignError, OSError):
+                pass
+        return {"name": running.name, "persistent": running.persistent, "key": key}
 
     # -- the two answers --------------------------------------------------------------------
 
@@ -200,7 +259,8 @@ class CampaignService:
                 continue
             # no marker check here: a state cut short has none, and the reader decides (no_sitac_block, the
             # temporary, the last good parse, 503)
-            return reader.Campaign(reader.campaign_key(info.name, folder), info.name, folder, state), info
+            campaign_found = reader.Campaign(reader.campaign_key(info.name, folder), info.name, folder, state)
+            return campaign_found, self._as_of(campaign_found, info)
         raise reader.CampaignError(404, "unknown_campaign", "unknown campaign")
 
     async def sitac(self, key: str | None, server_name: str | None, campaign: str | None, view: str
@@ -427,9 +487,10 @@ class CampaignService:
                                     "of the bot's campaign plugin")
 
     def mission_loaded(self, instance: str) -> None:
-        """A new mission run: the last one's live tables and lease are forgotten, and the version its hook told, since
-        DCS may have been restarted with the file of an update."""
+        """A new mission run: the last one's live tables, lease and campaign are forgotten, and the version its hook told,
+        since DCS may have been restarted with the file of an update."""
         self.feed.on_mission_load(instance)
+        self._running.pop(instance, None)
         self.hooks.pop(instance, None)
 
     def hook_told(self, instance: str, data: dict[str, Any]) -> None:
@@ -497,8 +558,11 @@ class CampaignService:
         return True
 
     async def mission_started(self, instance: str, data: dict[str, Any]) -> None:
-        """A mission asks for its notes as it starts (``campaignMissionStarted``): the server's for that theatre, an
-        empty set included, so that it stops asking."""
+        """A mission says which campaign it runs, and asks for its notes, as it starts or when asked
+        (``campaignMissionStarted``): it gets the server's notes for that theatre, an empty set included, so that it stops
+        asking."""
+        if "campaign" in data:  # an older mission does not say
+            self._running[instance] = read_running(data["campaign"])
         theatre = data.get("theatre")
         info = next((i for i in self._instances() if i.name == instance), None)
         if not isinstance(theatre, str) or info is None or not info.missions_dir:

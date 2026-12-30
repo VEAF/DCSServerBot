@@ -112,3 +112,19 @@ def test_an_action_goes_to_veaf_live_with_its_side():
 
 def test_an_action_falls_back_on_the_campaign_economy_before_veaf_live():
     assert run_in_mission(action_script(REQUEST), MISSION_WITHOUT_LIVE) == ["economy.action marker"]
+
+
+def test_the_bot_asks_the_mission_which_campaign_it_runs():
+    # GIVEN
+    runtime = hook()
+
+    # WHEN
+    runtime.globals().dcsbot.campaignMissionRequest(runtime.table_from({}))
+
+    # THEN a mission that can say does, an older one ignores it, and the hook told its version
+    script = mission_script(runtime)
+    mission = "calls = {} veafLive = { announceMission = function() table.insert(calls, 'announce') end }"
+    assert run_in_mission(script, mission) == ["announce"]
+    assert run_in_mission(script, MISSION_WITH_LIVE) == []
+    assert run_in_mission(script, MISSION_WITHOUT_LIVE) == []
+    assert runtime.globals().bot[1].command == "campaignHook"

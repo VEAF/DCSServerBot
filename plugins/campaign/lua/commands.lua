@@ -32,6 +32,16 @@ function dcsbot.campaignRealtimeLease(json)
     net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
 end
 
+-- Ask the mission which campaign it runs, if any (VMCT, VEAF/website-2026#356): it answers with campaignMissionStarted, as
+-- it does by itself when it loads. A mission without the function ignores it. Nobody waits for the answer: with a hook of
+-- before it the bot does not know the mission until its next load, so HOOK_VERSION stays.
+function dcsbot.campaignMissionRequest(json)
+    log.write('DCSServerBot', log.DEBUG, 'Campaign: campaignMissionRequest()')
+    announce()
+    local script = 'if veafLive and veafLive.announceMission then veafLive.announceMission() end'
+    net.dostring_in('mission', 'a_do_script(' .. utils.basicSerialize(script) .. ')')
+end
+
 -- The whitelisted fields of a table, as a Lua table literal: numbers, texts and booleans only.
 local function literal(source, fields)
     local parts = {}

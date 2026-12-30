@@ -1,8 +1,14 @@
-from core import EventListener, Server, event
+import asyncio
+
+from core import EventListener, Server, Status, event
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .commands import Campaign
+
+#: seconds after onSimulationStart before the bot asks a mission that said nothing which campaign it runs: its scripts
+#: have run by then (the srsgateway plugin waits as long for the radio channels)
+REQUEST_AFTER_START_SECONDS = 10
 
 
 class CampaignListener(EventListener["Campaign"]):
@@ -43,9 +49,28 @@ class CampaignListener(EventListener["Campaign"]):
 
     @event(name="campaignMissionStarted")
     async def campaignMissionStarted(self, server: Server, data: dict) -> None:
-        # the mission's scripts are up: they ask for the server's tactical notes (``notes.py``)
+        # the mission's scripts are up: they say which campaign runs, and ask for the server's tactical notes
+        # (``notes.py``)
         if server.instance:
             await self.plugin.service.mission_started(server.instance.name, data)
+
+    @event(name="onSimulationStart")
+    async def onSimulationStart(self, server: Server, _: dict) -> None:
+        # the mission says it 5 s of mission time after its start, which a server paused while empty may never reach
+        if server.instance:
+            asyncio.create_task(self._request_mission_later(server))
+
+    async def _request_mission_later(self, server: Server) -> None:
+        await asyncio.sleep(REQUEST_AFTER_START_SECONDS)
+        if server.instance and server.status in (Status.RUNNING, Status.PAUSED) \
+                and not self.plugin.service.mission_known(server.instance.name):
+            await self.plugin.request_mission(server)
+
+    @event(name="registerDCSServer")
+    async def registerDCSServer(self, server: Server, data: dict) -> None:
+        # the bot (re)started while a mission runs: what the mission said is lost
+        if server.instance and data.get('current_mission'):
+            asyncio.create_task(self.plugin.request_mission(server))
 
     @event(name="campaignRefresh")
     async def campaignRefresh(self, server: Server, data: dict) -> None:

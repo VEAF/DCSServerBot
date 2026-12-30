@@ -2657,6 +2657,11 @@ class RestAPI(Plugin):
             if include_weather:
                 data['weather'] = await self.get_weather_info(server)
 
+            # add the campaign its mission runs
+            campaign_plugin = self.bot.cogs.get('Campaign')
+            if campaign_plugin is not None:
+                data['campaign'] = campaign_plugin.running_campaign(server)
+
             # validate the data against the schema and return it
             servers.append(ServerInfo.model_validate(data))
 
