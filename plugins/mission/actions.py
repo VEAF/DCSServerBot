@@ -3627,6 +3627,22 @@ def _refuse_upload(name: Any) -> str | None:
     return None
 
 
+def _refuse_folder(folder: Any) -> str | None:
+    """The typed refusal a posted destination FOLDER gets, or ``None`` when it is acceptable.
+
+    ``""`` is the root of ``missions_dir``. Anything else is a path RELATIVE to it, ``/``-separated: no empty,
+    ``.`` or ``..`` part, no drive, backslash or other character Windows gives a meaning to, and never the bot's
+    own ``.dcssb`` copies. The containment of the resolved destination is checked after that, like a leaf's.
+    """
+    if folder == "":
+        return None
+    parts = folder.split("/") if isinstance(folder, str) else [""]
+    if any(not part or part != part.strip() or part.endswith(".") or part.casefold() == ".dcssb"
+           or re.search(r'[<>:"\\|?*\x00-\x1f]', part) for part in parts):
+        return f"'{folder}' is not a valid mission folder."
+    return None
+
+
 async def _stage_mission_bytes(node: Any, name: str, data: bytes) -> int:
     """Put *data* in the ``files`` table on *node*'s pool and return its row id.
 
@@ -3964,7 +3980,7 @@ async def _audited_upload(ctx: Any, result: MissionUploadResult,
 @action
 async def upload_mission(ctx: Any, server_name: str, name: str, source: bytes | str, *,
                          force: bool = False, autostart: bool = False,
-                         load: bool = False) -> MissionUploadResult:
+                         load: bool = False, folder: str = "") -> MissionUploadResult:
     """Upload ONE ``.miz`` mission to a server — the ONE writer, shared by every transport.
 
     The order, and why it matters:
@@ -4000,8 +4016,8 @@ async def upload_mission(ctx: Any, server_name: str, name: str, source: bytes | 
        raised exception leaves no row — and no mission bytes — behind, and a success deletes it
        exactly once.
 
-    First slice: a LEAF file in the ROOT of ``missions_dir`` only — no subdirectories. A WRITE, so it
-    writes its own audit entry.
+    *name* is always a LEAF. It lands in the ROOT of ``missions_dir``, or in *folder*, a path relative to
+    it (:func:`_refuse_folder`). A WRITE, so it writes its own audit entry.
 
     ``autostart`` and ``load`` are the two LOAD options the console offers — the
     SAME two the bot's own methods already express, never a new mechanism:
@@ -4026,13 +4042,13 @@ async def upload_mission(ctx: Any, server_name: str, name: str, source: bytes | 
         # would survive DCS's own write of the settings file in these two states.
         return await _audited_upload(ctx, MissionUploadResult(
             success=False, message=MISSION_LIST_BUSY_REFUSAL, server_name=server_name), server=server)
-    refusal = _refuse_upload(name)
+    refusal = _refuse_upload(name) or _refuse_folder(folder)
     if refusal:
         return await _audited_upload(ctx, MissionUploadResult(
             success=False, message=refusal, server_name=server_name), server=server)
     base_dir = os.path.expandvars(await server.get_missions_dir())
     try:
-        dest = utils.sanitize_filename(os.path.abspath(os.path.join(base_dir, name)), base_dir)
+        dest = utils.sanitize_filename(os.path.abspath(os.path.join(base_dir, folder, name)), base_dir)
     except (ValueError, OSError):
         message = f"'{name}' is not a valid mission file name."
         return await _audited_upload(ctx, MissionUploadResult(
@@ -4135,7 +4151,8 @@ async def upload_mission(ctx: Any, server_name: str, name: str, source: bytes | 
             if disk and size is not None and size + MISSION_UPLOAD_MARGIN_BYTES > int(disk["free"]):
                 return await _audited_upload(ctx, _no_room(size, disk), server=server)
     try:
-        rc = await server.uploadMission(leaf, staged, force=force)
+        where = {"missions_dir": os.path.join(base_dir, *folder.split("/"))} if folder else {}
+        rc = await server.uploadMission(leaf, staged, force=force, **where)
     except Exception as ex:
         log.exception("upload_mission failed")
         return await _audited_upload(ctx, MissionUploadResult(
@@ -4158,7 +4175,8 @@ async def upload_mission(ctx: Any, server_name: str, name: str, source: bytes | 
                 missions = await server.getMissionList()
             except Exception:
                 missions = []
-            index = _resolve_mission_id(missions, leaf, await _server_missions_dir(server))
+            index = _resolve_mission_id(missions, f"{folder}/{leaf}" if folder else leaf,
+                                        await _server_missions_dir(server))
             if index is None:
                 message += " It could not be found in the mission list, so it was not armed to load."
             else:

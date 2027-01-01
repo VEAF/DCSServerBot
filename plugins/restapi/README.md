@@ -176,7 +176,7 @@ The following commands are available through the API. For detailed parameter def
 | /mission/group/waypoints | GET | server_name: string, group_name: string, group_type: string | Get the lat/lon waypoints for a named group in the current mission. |
 | /mission/groups | GET | server_name: string, coalition: string, [group_type: string \| None] | Get all groups in the currently running mission for a coalition. |
 | /mission/unit | GET | server_name: string, unit_name: string | Get mission unit data including current position, loadout, navaids, and waypoints. |
-| /mission/upload | POST | server_name: string, file: string, filename: string, load_after: bool | Upload a .miz mission file to the server. |
+| /mission/upload | POST | server_name: string, file: string, filename: string, load_after: bool, [folder: string], [overwrite: bool] | Upload a .miz mission file to the server. |
 | /modulestats | POST | nick: string, [date: string \| None], [server_name: string \| None] | Get module statistics |
 | /node/log | GET | [node_name: string \| None], [file: string \| None], [contains: list[string] \| None], [level: string \| None], [since: string \| None], [until: string \| None], [lines: int], [tail: bool], [cursor: string \| None] | Read a bot log file of a node, filtered, with a cursor to get only the new lines later. |
 | /node/logs | GET | [node_name: string \| None] | List the bot log files of a node (the live one and the rotated ones). |

@@ -1598,10 +1598,13 @@ class MissionEntry(BaseModel):
 class MissionsResponse(BaseModel):
     missions: list[MissionEntry] = Field(..., description="List of available missions")
     count: int = Field(..., description="Total count of missions")
+    folders: list[str] = Field(default_factory=list, description="The folders below the missions directory, "
+                                                                 "'/'-separated")
 
     model_config = {
         "json_schema_extra": {
             "example": {
+                "folders": ["scenarios"],
                 "missions": [
                     {
                         "name": "Training Mission",

@@ -17,7 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pathlib import Path
 from starlette.requests import Request
 from types import SimpleNamespace
-from typing import Any, Literal, cast, TYPE_CHECKING, Callable
+from typing import Annotated, Any, Literal, cast, TYPE_CHECKING, Callable
 
 from plugins.creditsystem.squadron import Squadron
 from plugins.userstats.filter import StatisticsFilter, PeriodFilter
@@ -1421,8 +1421,10 @@ class RestAPI(Plugin):
                 }
                 for x in file_list
             ]
+            dir_base, dir_list = await server.node.list_directory(base_dir, is_dir=True, traverse=True, ignore=ignore)
             return {
                 "missions": missions,
+                "folders": sorted(Path(x).relative_to(dir_base).as_posix() for x in dir_list),
                 "count": len(missions)
             }
         except Exception as ex:
@@ -1577,14 +1579,18 @@ class RestAPI(Plugin):
         server_name: str = Query(..., description="Name of the server to upload the mission to"),
         file: UploadFile = File(..., description="Mission file (.miz)"),
         filename: str = Form(..., description="Filename for the mission file (required)"),
-        load_after: bool = Form(..., description="Load mission after upload (default: False)")
+        load_after: bool = Form(..., description="Load mission after upload (default: False)"),
+        folder: Annotated[str, Form(description="Folder below the missions directory, '/'-separated "
+                                                "(default: the missions directory itself)")] = "",
+        overwrite: Annotated[bool, Form(description="Replace a mission of the same name; false answers "
+                                                    "409 with the reason file_exists")] = True
     ) -> MissionUploadResponse:
         """Upload a .miz mission file to the specified server. Optionally load after upload.
 
         The WRITE goes through the ``upload_mission`` ACTION — the ONE implementation the console
         will share — so this endpoint stops having its own: the posted name is validated IN the
         action (a traversal or a non-``.miz`` name is refused before anything is written) and every
-        byte goes through the bot's own ``Server.uploadMission``. ``force=True`` preserves this
+        byte goes through the bot's own ``Server.uploadMission``. ``overwrite`` defaults to this
         endpoint's long-standing behaviour of replacing an existing mission.
         """
         resolved_server_name, server = self.get_resolved_server(server_name)
@@ -1599,8 +1605,11 @@ class RestAPI(Plugin):
         contents = await file.read()
         result = await call_action("upload_mission", ActionContext.from_plugin(self),
                                    server_name=resolved_server_name, name=use_filename,
-                                   source=contents, force=True)
+                                   source=contents, force=overwrite, folder=folder)
         if not result.success:
+            if not overwrite and getattr(result, "upload_status", "") in ("FILE_EXISTS", "FILE_IN_USE"):
+                # the caller may ask its user, then send it again with ``overwrite``
+                raise HTTPException(status_code=409, detail={"reason": "file_exists", "message": result.message})
             # The action's typed refusal (a traversal / non-.miz name, a write error, a mission in
             # use) is the client's answer — never a 500 for a bad request.
             raise HTTPException(status_code=400, detail=result.message)
@@ -1611,7 +1620,7 @@ class RestAPI(Plugin):
             # on success), never the raw form leaf — if sanitisation altered the name, the raw leaf
             # would name a file that is not there and ``loadMission`` would target nothing.
             written = getattr(result, "filename", "") or use_filename
-            await server.loadMission(os.path.join(base_dir, written), modify_mission=False)
+            await server.loadMission(os.path.join(base_dir, folder, written), modify_mission=False)
             msg += " Mission loaded."
         return MissionUploadResponse.model_validate({
             "status": "success",
