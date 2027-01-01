@@ -1072,3 +1072,71 @@ async def test_bulk_delete_carries_the_refusal_and_logs_no_traceback(actions, ca
     assert result.message.count(BOT_REFUSAL) == 2, "each per-mission refusal carries the sentence"
     assert not [record for record in caplog.records if record.exc_info], \
         "a normal refusal must not write a traceback"
+
+
+# ------------------------------------------------- the REST upload: a folder, and no silent overwrite
+
+@pytest.mark.asyncio
+async def test_rest_upload_into_a_folder_reaches_the_writer_with_that_folder(actions, rest_bus, monkeypatch):
+    server = ServerDouble()
+    rest = _rest_with(rest_bus, server)
+    seen = {}
+
+    async def upload(filename, url, *, missions_dir=None, force=False):
+        seen.update(filename=filename, missions_dir=missions_dir, force=force)
+        return UploadStatus.OK
+
+    monkeypatch.setattr(server, "uploadMission", upload)
+    await RestAPI.mission_upload(rest, server_name="SRS-1", file=FakeUpload(b"X"), filename="Thursday.miz",
+                                 load_after=False, folder="campagnes/Kolkhida", overwrite=False)
+
+    assert seen == {"filename": "Thursday.miz", "force": False,
+                    "missions_dir": os.path.join(MISSIONS, "campagnes", "Kolkhida")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", ["..", "../x", "a/../../x", "/etc", "C:/x", "a\\b", "a//b", "a/", ".", ".dcssb",
+                                    "a/.DCSSB", "a:b", "a ", "a."])
+async def test_rest_refuses_a_bad_folder_and_writes_nothing(actions, rest_bus, folder):
+    server = ServerDouble()
+    rest = _rest_with(rest_bus, server)
+
+    with pytest.raises(HTTPException) as caught:
+        await RestAPI.mission_upload(rest, server_name="SRS-1", file=FakeUpload(b"X"), filename="A.miz",
+                                     load_after=False, folder=folder)
+
+    assert caught.value.status_code == 400
+    assert server.uploads == [] and server.node.staged == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rc", [UploadStatus.FILE_EXISTS, UploadStatus.FILE_IN_USE])
+async def test_rest_without_overwrite_says_the_file_exists(actions, rest_bus, rc):
+    server = ServerDouble(rc=rc)
+    rest = _rest_with(rest_bus, server)
+
+    with pytest.raises(HTTPException) as caught:
+        await RestAPI.mission_upload(rest, server_name="SRS-1", file=FakeUpload(b"X"), filename="A.miz",
+                                     load_after=False, overwrite=False)
+
+    assert caught.value.status_code == 409
+    assert caught.value.detail["reason"] == "file_exists"
+
+
+@pytest.mark.asyncio
+async def test_rest_mission_list_names_the_folders(monkeypatch):
+    server = ServerDouble()
+
+    async def listing(path, pattern="*", is_dir=False, traverse=False, ignore=None):
+        assert ".dcssb" in ignore
+        return "/m", ["/m/oneshot", "/m/campagnes/Kolkhida", "/m/campagnes"] if is_dir else ["/m/oneshot/A.miz"]
+
+    async def cached(_server):
+        return []
+
+    monkeypatch.setattr(server.node, "list_directory", listing)
+    monkeypatch.setattr("core.utils.get_cached_mission_list", cached)
+    answer = await RestAPI.instance_missions(RestDouble(server), server_name="SRS-1")
+
+    assert answer["folders"] == ["campagnes", "campagnes/Kolkhida", "oneshot"]
+    assert answer["missions"][0]["path"] == os.path.join("oneshot", "A.miz")

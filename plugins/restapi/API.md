@@ -144,7 +144,7 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 | /mission/group/waypoints | GET | legacy | server_name: string, group_name: string, group_type: string | Get the lat/lon waypoints for a named group in the current mission. |
 | /mission/groups | GET | legacy | server_name: string, coalition: string, [group_type: string \| None] | Get all groups in the currently running mission for a coalition. |
 | /mission/unit | GET | legacy | server_name: string, unit_name: string | Get mission unit data including current position, loadout, navaids, and waypoints. |
-| /mission/upload | POST | legacy | server_name: string, file: string, filename: string, load_after: bool | Upload a .miz mission file to the server. |
+| /mission/upload | POST | legacy | server_name: string, file: string, filename: string, load_after: bool, [folder: string], [overwrite: bool] | Upload a .miz mission file to the server. |
 | /modulestats | POST | legacy | nick: string, [date: string \| None], [server_name: string \| None] | Get module statistics |
 | /node/log | GET | legacy | [node_name: string \| None], [file: string \| None], [contains: list[string] \| None], [level: string \| None], [since: string \| None], [until: string \| None], [lines: int], [tail: bool], [cursor: string \| None] | Read a bot log file of a node, filtered, with a cursor to get only the new lines later. |
 | /node/logs | GET | legacy | [node_name: string \| None] | List the bot log files of a node (the live one and the rotated ones). |
@@ -1112,6 +1112,8 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 | `file` | `string` | form | **Yes** | - | Mission file (.miz) |
 | `filename` | `string` | form | **Yes** | - | Filename for the mission file (required) |
 | `load_after` | `bool` | form | **Yes** | - | Load mission after upload (default: False) |
+| `folder` | `string` | form | No | `''` | Folder below the missions directory, '/'-separated (default: the missions directory itself) |
+| `overwrite` | `bool` | form | No | `True` | Replace a mission of the same name; false answers 409 with the reason file_exists |
 
 **Request Body Content-Type:** `multipart/form-data`
 
@@ -3863,6 +3865,9 @@ Who may call a route is `max(the risk class's floor, the configured policy)`: a 
 ```json
 {
   "count": 2,
+  "folders": [
+    "scenarios"
+  ],
   "missions": [
     {
       "installed": true,
@@ -5871,12 +5876,16 @@ The data structures the response models are built from:
 |----------|------|----------|-------------|
 | `missions` | `list[MissionEntry]` | **Yes** | List of available missions |
 | `count` | `int` | **Yes** | Total count of missions |
+| `folders` | `list[string]` | No | The folders below the missions directory, '/'-separated |
 
 #### Example
 
 ```json
 {
   "count": 2,
+  "folders": [
+    "scenarios"
+  ],
   "missions": [
     {
       "installed": true,
